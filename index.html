@@ -23,8 +23,6 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" />
   <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
   
-  <link rel="preload" as="image" href="assets/compress.png" />
-  
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -57,6 +55,10 @@
       <a href="#" class="nav-item" id="nav-monev" onclick="openMonevModal(); return false;" title="Format Laporan Monev MagangHub Kemnaker (3 Clip)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
         <span>Format Monev Kemnaker</span>
+      </a>
+      <a href="#" class="nav-item" id="nav-stickerphoto" onclick="switchTab('stickerphoto',event)" title="Upload atau Ubah Foto Stiker Sukses Simpan (Maks. 5 MB)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>Foto Stiker Sukses</span>
       </a>
     </nav>
 
@@ -654,6 +656,102 @@
         <button type="button" class="btn btn-primary" onclick="openAddDriveLinkModal()">+ Tambah Link Dokumentasi Sekarang</button>
       </div>
     </section>
+
+    <!-- TAB 5: FOTO STIKER SUKSES SUBMIT -->
+    <section class="tab-content" id="tab-stickerphoto">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Foto Stiker Sukses Simpan</h1>
+          <p class="page-sub">Atur foto atau stiker pribadi yang muncul saat popup berhasil menekan tombol Simpan &amp; Dapatkan Link (maksimal 5 MB).</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="previewCustomStickerPopup()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Pratinjau Popup</span>
+          </button>
+          <button type="button" class="btn-start-tour-header" onclick="startAppTour(event)" title="Panduan Interaktif Langkah Demi Langkah">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+            <span>Panduan</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sticker-settings-grid">
+        <!-- Upload & Controls Card -->
+        <div class="card sticker-upload-card">
+          <div class="card-header">
+            <div class="card-icon purple">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <div>
+              <h2 class="card-title">Unggah Foto / Stiker Custom</h2>
+              <p class="card-desc">Tersimpan langsung di browser perangkat Anda dan otomatis dipakai setiap selesai menyimpan logbook.</p>
+            </div>
+          </div>
+
+          <input type="file" id="sticker-photo-input" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" onchange="handleStickerPhotoUpload(event)" />
+
+          <div class="sticker-upload-dropzone" id="sticker-upload-dropzone" role="button" tabindex="0" onclick="triggerStickerPhotoPicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();triggerStickerPhotoPicker();}">
+            <div class="sticker-dropzone-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </div>
+            <div class="sticker-dropzone-title">Klik untuk pilih foto atau seret gambar ke sini</div>
+            <div class="sticker-dropzone-sub">Mendukung PNG (transparan), JPG, WEBP, atau GIF &bull; <strong>Maksimal 5 MB</strong></div>
+          </div>
+
+          <div class="sticker-upload-error" id="sticker-upload-error" role="alert" style="display: none;"></div>
+
+          <div class="sticker-file-meta" id="sticker-file-meta">
+            <span class="sticker-meta-dot" id="sticker-meta-dot"></span>
+            <span id="sticker-meta-text">Belum ada foto khusus diunggah (menggunakan ikon sukses standar).</span>
+          </div>
+
+          <div class="sticker-settings-actions">
+            <button type="button" class="btn btn-primary" onclick="triggerStickerPhotoPicker()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span id="btn-sticker-upload-label">Pilih Foto (Maks. 5 MB)</span>
+            </button>
+            <button type="button" class="btn btn-secondary" onclick="previewCustomStickerPopup()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>Pratinjau Popup</span>
+            </button>
+            <button type="button" class="btn btn-danger-outline" id="btn-remove-sticker-photo" onclick="removeCustomStickerPhoto()" style="display: none;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              <span>Hapus Foto</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Live Preview Stage Card -->
+        <div class="card sticker-preview-card">
+          <div class="card-header">
+            <div class="card-icon green">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </div>
+            <div>
+              <h2 class="card-title">Pratinjau Tampilan Popup</h2>
+              <p class="card-desc">Visual yang akan tampil saat menekan <strong>Simpan &amp; Dapatkan Link</strong>.</p>
+            </div>
+          </div>
+
+          <div class="sticker-preview-stage">
+            <div class="sticker-preview-visual">
+              <img src="" alt="Pratinjau Foto Stiker" class="sticker-preview-img" id="sticker-settings-preview-img" style="display: none;" />
+              <div class="sticker-default-badge sticker-default-badge-preview" id="sticker-settings-empty-preview">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                  <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+              </div>
+            </div>
+            <div class="sticker-preview-mock-card">
+              <span class="sticker-preview-mock-badge">✓ Tersimpan di Google Drive Bersama</span>
+              <span class="sticker-preview-mock-caption" id="sticker-preview-caption">Ikon sukses standar aktif</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- Loading Overlay Saat Memproses Dokumen / Simpan -->
@@ -1161,7 +1259,7 @@ function doPost(e) {
     </div>
   </div>
 
-  <!-- Modal Stiker Sukses Submit (Marcello Yeay Berhasil Submit) -->
+  <!-- Modal Stiker Sukses Submit (Dinamis: Foto Custom / Ikon Bawaan) -->
   <div class="submit-sticker-overlay" id="submit-sticker-modal" onclick="handleStickerOverlayClick(event)" aria-hidden="true">
     <div class="submit-sticker-card" id="submit-sticker-card" onclick="event.stopPropagation()">
       <!-- Dynamic celebration confetti particles -->
@@ -1173,8 +1271,14 @@ function doPost(e) {
       </button>
 
       <!-- Sticker Graphic with Natural Rubber-Band Pop Animation -->
-      <div class="sticker-img-wrapper">
-        <img src="assets/compress.png" alt="Yeay Berhasil Submit!" class="sticker-img" id="submit-sticker-img" />
+      <div class="sticker-img-wrapper" id="submit-sticker-img-wrapper">
+        <img src="" alt="Stiker Berhasil Submit" class="sticker-img" id="submit-sticker-img" style="display: none;" />
+        <div class="sticker-default-badge" id="submit-sticker-default-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        </div>
       </div>
 
       <!-- Action Card -->

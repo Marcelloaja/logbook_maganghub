@@ -1,5 +1,5 @@
 {
-  "version": "2.7.4",
-  "buildTime": 1795596544278,
-  "description": "Gunakan Vercel serverless proxy (/api/gemini) dan perbarui daftar model Gemini AI"
+  "version": "2.8.0",
+  "buildTime": 1796385550846,
+  "description": "Hapus foto default Marcello dan tambah menu sidebar Foto Stiker Sukses (dinamis maks. 5 MB)"
 }

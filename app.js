@@ -64,7 +64,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initRealtimeDate();
   initMentorLock();
   initSignaturePads();
-  await Promise.all([preloadLogo(), preloadHeader()]);
+  await Promise.all([preloadLogo(), preloadHeader(), initCustomStickerPhoto()]);
   loadSavedDraft();
   initStorageHub();
   initAutoSortWaktu();
@@ -85,7 +85,7 @@ function handleUrlParams() {
     const modal = params.get('modal');
     const tour = params.get('tour');
 
-    if (tab && ['form', 'preview', 'storage', 'drivelinks'].includes(tab)) {
+    if (tab && ['form', 'preview', 'storage', 'drivelinks', 'stickerphoto'].includes(tab)) {
       switchTab(tab);
     }
     if (modal === 'monev') {
@@ -377,6 +377,8 @@ function switchTab(name, e) {
   } else if (name === 'drivelinks') {
     renderDriveLinks();
     syncDriveLinksWithCloud(true);
+  } else if (name === 'stickerphoto') {
+    renderStickerPhotoUI();
   }
   document.getElementById('sidebar').classList.remove('open');
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -4713,20 +4715,328 @@ function proceedFromStickerToMonev() {
   }, 120);
 }
 
+// ============================================================
+// CUSTOM STICKER PHOTO STORAGE (INDEXEDDB UP TO 5 MB + FALLBACK)
+// ============================================================
+const MAX_STICKER_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+const STICKER_DB_NAME = 'maganghub_media_db';
+const STICKER_STORE_NAME = 'sticker_photos';
+const STICKER_DB_KEY = 'custom_submit_sticker';
+const STICKER_LS_FALLBACK_KEY = 'maganghub_custom_sticker_photo';
+
+let customStickerPhotoUrl = '';
+let customStickerPhotoMeta = null; // { name, size, type }
+let customStickerObjectUrlToRevoke = '';
+
+function formatFileSizeBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(2).replace('.', ',') + ' MB';
+}
+
+function openStickerMediaDB() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) {
+      reject(new Error('IndexedDB tidak tersedia'));
+      return;
+    }
+    const req = indexedDB.open(STICKER_DB_NAME, 1);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(STICKER_STORE_NAME)) {
+        db.createObjectStore(STICKER_STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveStickerPhotoToDB(record) {
+  try {
+    const db = await openStickerMediaDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STICKER_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STICKER_STORE_NAME);
+      store.put(record, STICKER_DB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    try { localStorage.removeItem(STICKER_LS_FALLBACK_KEY); } catch {}
+    return true;
+  } catch (err) {
+    console.warn('IndexedDB unavailable, trying localStorage fallback:', err);
+    if (record && record.blob) {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(record.blob);
+      });
+      localStorage.setItem(STICKER_LS_FALLBACK_KEY, JSON.stringify({
+        dataUrl,
+        name: record.name,
+        size: record.size,
+        type: record.type
+      }));
+      return true;
+    }
+    throw err;
+  }
+}
+
+async function loadStickerPhotoFromDB() {
+  try {
+    const db = await openStickerMediaDB();
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction(STICKER_STORE_NAME, 'readonly');
+      const store = tx.objectStore(STICKER_STORE_NAME);
+      const req = store.get(STICKER_DB_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (record) return record;
+  } catch (err) {
+    console.warn('IndexedDB read skip:', err);
+  }
+
+  try {
+    const raw = localStorage.getItem(STICKER_LS_FALLBACK_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return null;
+}
+
+async function deleteStickerPhotoFromDB() {
+  try {
+    const db = await openStickerMediaDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STICKER_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STICKER_STORE_NAME);
+      store.delete(STICKER_DB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {}
+  try { localStorage.removeItem(STICKER_LS_FALLBACK_KEY); } catch {}
+}
+
+function applyActiveStickerRecord(record) {
+  if (customStickerObjectUrlToRevoke) {
+    try { URL.revokeObjectURL(customStickerObjectUrlToRevoke); } catch {}
+    customStickerObjectUrlToRevoke = '';
+  }
+
+  if (!record) {
+    customStickerPhotoUrl = '';
+    customStickerPhotoMeta = null;
+    renderStickerPhotoUI();
+    return;
+  }
+
+  if (record.blob instanceof Blob) {
+    const objUrl = URL.createObjectURL(record.blob);
+    customStickerObjectUrlToRevoke = objUrl;
+    customStickerPhotoUrl = objUrl;
+  } else if (record.dataUrl) {
+    customStickerPhotoUrl = record.dataUrl;
+  } else {
+    customStickerPhotoUrl = '';
+  }
+
+  customStickerPhotoMeta = {
+    name: record.name || 'Foto Stiker',
+    size: record.size || 0,
+    type: record.type || ''
+  };
+  renderStickerPhotoUI();
+}
+
+async function initCustomStickerPhoto() {
+  initStickerPhotoDropzone();
+  const record = await loadStickerPhotoFromDB();
+  applyActiveStickerRecord(record);
+}
+
+function initStickerPhotoDropzone() {
+  const dropzone = document.getElementById('sticker-upload-dropzone');
+  if (!dropzone || dropzone.dataset.bound === '1') return;
+  dropzone.dataset.bound = '1';
+
+  ['dragenter', 'dragover'].forEach(evtName => {
+    dropzone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropzone.classList.add('dragover');
+    });
+  });
+
+  ['dragleave', 'drop'].forEach(evtName => {
+    dropzone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropzone.classList.remove('dragover');
+    });
+  });
+
+  dropzone.addEventListener('drop', (e) => {
+    const files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
+    if (files.length > 0) {
+      processStickerPhotoFile(files[0]);
+    }
+  });
+}
+
+function triggerStickerPhotoPicker() {
+  const input = document.getElementById('sticker-photo-input');
+  if (input) input.click();
+}
+
+function showStickerUploadError(msg) {
+  const errEl = document.getElementById('sticker-upload-error');
+  if (!errEl) return;
+  if (msg) {
+    errEl.textContent = msg;
+    errEl.style.display = 'block';
+  } else {
+    errEl.textContent = '';
+    errEl.style.display = 'none';
+  }
+}
+
+function handleStickerPhotoUpload(event) {
+  const file = event?.target?.files?.[0];
+  if (event && event.target) event.target.value = '';
+  if (!file) return;
+  processStickerPhotoFile(file);
+}
+
+async function processStickerPhotoFile(file) {
+  showStickerUploadError('');
+  if (!file || !file.type || !file.type.startsWith('image/')) {
+    const msg = 'Format file tidak didukung. Pilih gambar PNG, JPG, WEBP, atau GIF.';
+    showStickerUploadError(msg);
+    showToast('⚠️ ' + msg);
+    return;
+  }
+
+  if (file.size > MAX_STICKER_PHOTO_BYTES) {
+    const actualMb = (file.size / (1024 * 1024)).toFixed(2);
+    const msg = `Ukuran foto (${actualMb} MB) melebihi batas maksimal 5 MB. Silakan perkecil atau pilih foto lain.`;
+    showStickerUploadError(msg);
+    showToast('⚠️ ' + msg);
+    return;
+  }
+
+  try {
+    const record = {
+      blob: file,
+      name: file.name,
+      size: file.size,
+      type: file.type,
+      updatedAt: Date.now()
+    };
+    await saveStickerPhotoToDB(record);
+    applyActiveStickerRecord(record);
+    showToast('✓ Foto stiker sukses berhasil disimpan!');
+  } catch (err) {
+    console.error('Gagal menyimpan foto stiker:', err);
+    const msg = 'Gagal menyimpan foto di browser (kapasitas penyimpanan penuh). Coba gambar berukuran lebih kecil.';
+    showStickerUploadError(msg);
+    showToast('❌ ' + msg);
+  }
+}
+
+async function removeCustomStickerPhoto() {
+  showStickerUploadError('');
+  await deleteStickerPhotoFromDB();
+  applyActiveStickerRecord(null);
+  showToast('✓ Foto stiker dihapus. Popup kembali menggunakan ikon sukses standar.');
+}
+
+function renderStickerPhotoUI() {
+  const previewImg = document.getElementById('sticker-settings-preview-img');
+  const emptyPreview = document.getElementById('sticker-settings-empty-preview');
+  const captionEl = document.getElementById('sticker-preview-caption');
+  const metaDot = document.getElementById('sticker-meta-dot');
+  const metaText = document.getElementById('sticker-meta-text');
+  const uploadBtnLabel = document.getElementById('btn-sticker-upload-label');
+  const removeBtn = document.getElementById('btn-remove-sticker-photo');
+
+  if (customStickerPhotoUrl) {
+    if (previewImg) {
+      previewImg.src = customStickerPhotoUrl;
+      previewImg.style.display = 'block';
+    }
+    if (emptyPreview) emptyPreview.style.display = 'none';
+    if (captionEl) captionEl.textContent = 'Foto stiker khusus Anda aktif';
+    if (metaDot) metaDot.classList.add('active');
+    if (metaText && customStickerPhotoMeta) {
+      metaText.textContent = `Aktif: ${customStickerPhotoMeta.name} (${formatFileSizeBytes(customStickerPhotoMeta.size)})`;
+    }
+    if (uploadBtnLabel) uploadBtnLabel.textContent = 'Ubah Foto (Maks. 5 MB)';
+    if (removeBtn) removeBtn.style.display = 'inline-flex';
+  } else {
+    if (previewImg) {
+      previewImg.removeAttribute('src');
+      previewImg.style.display = 'none';
+    }
+    if (emptyPreview) emptyPreview.style.display = 'flex';
+    if (captionEl) captionEl.textContent = 'Ikon sukses standar aktif';
+    if (metaDot) metaDot.classList.remove('active');
+    if (metaText) metaText.textContent = 'Belum ada foto khusus diunggah (menggunakan ikon sukses standar).';
+    if (uploadBtnLabel) uploadBtnLabel.textContent = 'Pilih Foto (Maks. 5 MB)';
+    if (removeBtn) removeBtn.style.display = 'none';
+  }
+}
+
+function syncModalStickerVisual() {
+  const card = document.getElementById('submit-sticker-card');
+  const modalImg = document.getElementById('submit-sticker-img');
+  const defaultBadge = document.getElementById('submit-sticker-default-badge');
+  if (!card || !modalImg || !defaultBadge) return;
+
+  if (customStickerPhotoUrl) {
+    modalImg.src = customStickerPhotoUrl;
+    modalImg.style.display = 'block';
+    defaultBadge.style.display = 'none';
+    card.classList.remove('has-default-badge');
+  } else {
+    modalImg.removeAttribute('src');
+    modalImg.style.display = 'none';
+    defaultBadge.style.display = 'flex';
+    card.classList.add('has-default-badge');
+  }
+}
+
+function previewCustomStickerPopup() {
+  showSubmitSuccessSticker({
+    fileName: 'Contoh_Logbook_Harian.pdf',
+    isCloud: true,
+    isPreview: true
+  });
+}
+
 function showSubmitSuccessSticker(opts = {}) {
   const modal = document.getElementById('submit-sticker-modal');
   if (!modal) return;
 
+  const isPreview = opts.isPreview === true;
   const url = opts.url || currentSavedResultUrl || '';
   const fileName = opts.fileName || currentSavedResultFileName || 'Dokumen_Logbook';
   const isCloud = opts.isCloud !== false;
 
-  if (url) {
+  if (url && !isPreview) {
     currentSavedResultUrl = url;
     try {
       localStorage.setItem('maganghub_last_saved_url', url);
     } catch (e) {}
   }
+
+  syncModalStickerVisual();
 
   const badgeEl = document.getElementById('sticker-badge-text');
   if (badgeEl) {
@@ -4743,6 +5053,12 @@ function showSubmitSuccessSticker(opts = {}) {
     copyBtnText.textContent = 'Salin Link';
   }
 
+  const countdownBox = document.getElementById('sticker-redirect-countdown');
+  if (stickerAutoDismissTimer) {
+    clearInterval(stickerAutoDismissTimer);
+    stickerAutoDismissTimer = null;
+  }
+
   // Pre-generate colorful confetti
   spawnStickerConfetti();
 
@@ -4753,15 +5069,17 @@ function showSubmitSuccessSticker(opts = {}) {
   // Play celebratory chime
   playCelebrationChime();
 
+  if (isPreview) {
+    if (countdownBox) countdownBox.style.display = 'none';
+    return;
+  }
+
+  if (countdownBox) countdownBox.style.display = 'flex';
+
   // Automatic countdown timer directing to Format Laporan Monev Kemnaker
   let countdownSecs = 4;
   const timerNumEl = document.getElementById('sticker-timer-num');
   if (timerNumEl) timerNumEl.textContent = countdownSecs;
-
-  if (stickerAutoDismissTimer) {
-    clearInterval(stickerAutoDismissTimer);
-    stickerAutoDismissTimer = null;
-  }
 
   stickerAutoDismissTimer = setInterval(() => {
     countdownSecs--;
@@ -4997,8 +5315,8 @@ function sendBrowserNotification(title, bodyText, options = {}) {
   try {
     const notif = new Notification(title, {
       body: bodyText,
-      icon: 'assets/compress.png',
-      badge: 'assets/compress.png',
+      icon: customStickerPhotoUrl || 'assets/logo.png',
+      badge: 'assets/logo.png',
       ...options
     });
 
@@ -5944,7 +6262,7 @@ async function importDriveLinksFromInput() {
 // ============================================================
 // LIVE APP VERSION WATCHER (AUTO-RELOAD ON NEW CODE DEPLOY)
 // ============================================================
-const CURRENT_APP_BUILD = 1795596544278;
+const CURRENT_APP_BUILD = 1796385550846;
 const VERSION_CHECK_INTERVAL_MS = 15000;
 
 async function checkForAppUpdates() {
