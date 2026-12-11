@@ -4725,8 +4725,26 @@ const STICKER_DB_KEY = 'custom_submit_sticker';
 const STICKER_LS_FALLBACK_KEY = 'maganghub_custom_sticker_photo';
 
 let customStickerPhotoUrl = '';
-let customStickerPhotoMeta = null; // { name, size, type }
+let customStickerPhotoMeta = null; // { name, size, type, shared }
 let customStickerObjectUrlToRevoke = '';
+
+// Stiker bawaan bersama (disematkan di assets/sticker-data.js, ikut git sehingga
+// otomatis tampil di semua laptop setelah pull). Upload per-perangkat tetap bisa
+// menimpa stiker ini lewat menu "Foto Stiker Sukses".
+function getSharedStickerRecord() {
+  const b64 = (typeof window.STICKER_BASE64 === 'string') ? window.STICKER_BASE64 : '';
+  if (!b64.startsWith('data:image/')) return null;
+  const comma = b64.indexOf(',');
+  const type = b64.slice(5, b64.indexOf(';')) || 'image/png';
+  const size = comma > -1 ? Math.floor((b64.length - comma - 1) * 3 / 4) : 0;
+  return {
+    dataUrl: b64,
+    name: 'Stiker Sukses Bawaan (sinkron semua perangkat)',
+    size,
+    type,
+    shared: true
+  };
+}
 
 function formatFileSizeBytes(bytes) {
   if (!bytes || bytes <= 0) return '0 KB';
@@ -4850,7 +4868,8 @@ function applyActiveStickerRecord(record) {
   customStickerPhotoMeta = {
     name: record.name || 'Foto Stiker',
     size: record.size || 0,
-    type: record.type || ''
+    type: record.type || '',
+    shared: !!record.shared
   };
   renderStickerPhotoUI();
 }
@@ -4858,7 +4877,8 @@ function applyActiveStickerRecord(record) {
 async function initCustomStickerPhoto() {
   initStickerPhotoDropzone();
   const record = await loadStickerPhotoFromDB();
-  applyActiveStickerRecord(record);
+  // Prioritas: upload pribadi di perangkat ini > stiker bawaan bersama > ikon standar
+  applyActiveStickerRecord(record || getSharedStickerRecord());
 }
 
 function initStickerPhotoDropzone() {
@@ -4953,8 +4973,11 @@ async function processStickerPhotoFile(file) {
 async function removeCustomStickerPhoto() {
   showStickerUploadError('');
   await deleteStickerPhotoFromDB();
-  applyActiveStickerRecord(null);
-  showToast('✓ Foto stiker dihapus. Popup kembali menggunakan ikon sukses standar.');
+  const shared = getSharedStickerRecord();
+  applyActiveStickerRecord(shared);
+  showToast(shared
+    ? '✓ Foto stiker dihapus. Kembali ke stiker bawaan bersama (sinkron semua perangkat).'
+    : '✓ Foto stiker dihapus. Popup kembali menggunakan ikon sukses standar.');
 }
 
 function renderStickerPhotoUI() {
@@ -4967,18 +4990,22 @@ function renderStickerPhotoUI() {
   const removeBtn = document.getElementById('btn-remove-sticker-photo');
 
   if (customStickerPhotoUrl) {
+    const isSharedOnly = !!(customStickerPhotoMeta && customStickerPhotoMeta.shared);
     if (previewImg) {
       previewImg.src = customStickerPhotoUrl;
       previewImg.style.display = 'block';
     }
     if (emptyPreview) emptyPreview.style.display = 'none';
-    if (captionEl) captionEl.textContent = 'Foto stiker khusus Anda aktif';
+    if (captionEl) captionEl.textContent = isSharedOnly
+      ? 'Stiker bawaan bersama aktif (sinkron semua perangkat)'
+      : 'Foto stiker khusus Anda aktif';
     if (metaDot) metaDot.classList.add('active');
     if (metaText && customStickerPhotoMeta) {
-      metaText.textContent = `Aktif: ${customStickerPhotoMeta.name} (${formatFileSizeBytes(customStickerPhotoMeta.size)})`;
+      const prefix = isSharedOnly ? 'Bawaan: ' : 'Aktif: ';
+      metaText.textContent = prefix + `${customStickerPhotoMeta.name} (${formatFileSizeBytes(customStickerPhotoMeta.size)})`;
     }
-    if (uploadBtnLabel) uploadBtnLabel.textContent = 'Ubah Foto (Maks. 5 MB)';
-    if (removeBtn) removeBtn.style.display = 'inline-flex';
+    if (uploadBtnLabel) uploadBtnLabel.textContent = isSharedOnly ? 'Ganti Foto (Maks. 5 MB)' : 'Ubah Foto (Maks. 5 MB)';
+    if (removeBtn) removeBtn.style.display = isSharedOnly ? 'none' : 'inline-flex';
   } else {
     if (previewImg) {
       previewImg.removeAttribute('src');
