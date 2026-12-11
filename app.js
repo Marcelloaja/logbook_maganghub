@@ -379,6 +379,7 @@ function switchTab(name, e) {
     syncDriveLinksWithCloud(true);
   } else if (name === 'stickerphoto') {
     renderStickerPhotoUI();
+    syncStickerPhotoWithCloud(true);
   }
   document.getElementById('sidebar').classList.remove('open');
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2961,10 +2962,18 @@ async function syncStorageWithCloud(silent = true) {
       // =====================================================================
       if (Array.isArray(res.files)) {
         const cloudFileMap = new Map();
+        const cloudStickerEntries = [];
 
         res.files.forEach(c => {
           if (!c || (!c.fileName && !c.name)) return;
           const fname = (c.fileName || c.name || '').trim();
+          if (fname === 'dokumentasi_links.json') return;
+
+          if (fname.startsWith(CLOUD_STICKER_PREFIX)) {
+            cloudStickerEntries.push(c);
+            return;
+          }
+
           const extInfo = getFileExtensionInfo(fname, c.format);
           const fileId = c.id || ('file-' + fname);
 
@@ -2980,6 +2989,9 @@ async function syncStorageWithCloud(silent = true) {
             isCloud: true
           });
         });
+
+        // Sinkronkan foto stiker sukses dari cloud secara otomatis ke semua perangkat
+        syncStickerStateFromCloudFiles(cloudStickerEntries);
 
         // Pertahankan berkas lokal HANYA jika berkas offline murni (bukan cloud)
         storageFiles.forEach(lf => {
@@ -4907,34 +4919,90 @@ function proceedFromStickerToMonev() {
 }
 
 // ============================================================
-// CUSTOM STICKER PHOTO STORAGE (INDEXEDDB UP TO 5 MB + FALLBACK)
+// CUSTOM STICKER PHOTO CLOUD SYNC (GOOGLE DRIVE + INDEXEDDB CACHE)
 // ============================================================
 const MAX_STICKER_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+const CLOUD_STICKER_PREFIX = '__sticker_sukses_';
+const STICKER_CLOUD_META_LS_KEY = 'maganghub_cloud_sticker_meta';
 const STICKER_DB_NAME = 'maganghub_media_db';
 const STICKER_STORE_NAME = 'sticker_photos';
 const STICKER_DB_KEY = 'custom_submit_sticker';
 const STICKER_LS_FALLBACK_KEY = 'maganghub_custom_sticker_photo';
 
 let customStickerPhotoUrl = '';
-let customStickerPhotoMeta = null; // { name, size, type, shared }
+let customStickerPhotoMeta = null; // { name, size, type, cloudFileId, uploadDate }
 let customStickerObjectUrlToRevoke = '';
+let knownCloudStickerIds = [];
 
-// Stiker bawaan bersama (disematkan di assets/sticker-data.js, ikut git sehingga
-// otomatis tampil di semua laptop setelah pull). Upload per-perangkat tetap bisa
-// menimpa stiker ini lewat menu "Foto Stiker Sukses".
-function getSharedStickerRecord() {
-  const b64 = (typeof window.STICKER_BASE64 === 'string') ? window.STICKER_BASE64 : '';
-  if (!b64.startsWith('data:image/')) return null;
-  const comma = b64.indexOf(',');
-  const type = b64.slice(5, b64.indexOf(';')) || 'image/png';
-  const size = comma > -1 ? Math.floor((b64.length - comma - 1) * 3 / 4) : 0;
-  return {
-    dataUrl: b64,
-    name: 'Stiker Sukses Bawaan (sinkron semua perangkat)',
-    size,
-    type,
-    shared: true
-  };
+function stripCloudStickerPrefix(rawName) {
+  const s = (rawName || '').trim();
+  const match = s.match(/^__sticker_sukses_\d+__(.+)$/);
+  if (match && match[1]) return match[1];
+  if (s.startsWith(CLOUD_STICKER_PREFIX)) return s.slice(CLOUD_STICKER_PREFIX.length);
+  return s || 'Foto Stiker';
+}
+
+function getGoogleDriveStickerUrls(fileId, fileName = '') {
+  if (!fileId) return [];
+  const isGif = /\.gif$/i.test(fileName);
+  const lh3 = `https://lh3.googleusercontent.com/d/${fileId}=w1000`;
+  const thumb = `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`;
+  const ucView = `https://drive.google.com/uc?export=view&id=${fileId}`;
+  return isGif ? [ucView, lh3, thumb] : [lh3, thumb, ucView];
+}
+
+function handleStickerImgFallback(imgEl) {
+  if (!imgEl) return;
+  const fileId = imgEl.dataset.cloudFileId || '';
+  const fileName = imgEl.dataset.cloudFileName || '';
+  if (!fileId) return;
+
+  const candidates = getGoogleDriveStickerUrls(fileId, fileName);
+  const nextStep = parseInt(imgEl.dataset.fallbackStep || '0', 10) + 1;
+  if (nextStep < candidates.length) {
+    imgEl.dataset.fallbackStep = String(nextStep);
+    imgEl.src = candidates[nextStep];
+  }
+}
+
+function updateStickerSyncStatusUI(status, label) {
+  const dot = document.getElementById('sticker-sync-dot');
+  const text = document.getElementById('sticker-sync-label');
+  if (!dot || !text) return;
+
+  dot.className = 'sync-dot';
+  if (status === 'ok') {
+    dot.classList.add('sync-dot-ok');
+    text.textContent = label || 'Cloud Tersinkron';
+  } else if (status === 'syncing') {
+    dot.classList.add('sync-dot-syncing');
+    text.textContent = label || 'Menyinkronkan...';
+  } else if (status === 'warning') {
+    dot.classList.add('sync-dot-warning');
+    text.textContent = label || 'Mode Lokal';
+  } else {
+    dot.classList.add('sync-dot-error');
+    text.textContent = label || 'Gagal Cloud';
+  }
+}
+
+function saveCloudStickerMetaToLocal(meta) {
+  try {
+    if (meta) {
+      localStorage.setItem(STICKER_CLOUD_META_LS_KEY, JSON.stringify(meta));
+    } else {
+      localStorage.removeItem(STICKER_CLOUD_META_LS_KEY);
+    }
+  } catch {}
+}
+
+function loadCloudStickerMetaFromLocal() {
+  try {
+    const raw = localStorage.getItem(STICKER_CLOUD_META_LS_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
 }
 
 function formatFileSizeBytes(bytes) {
@@ -5052,6 +5120,8 @@ function applyActiveStickerRecord(record) {
     customStickerPhotoUrl = objUrl;
   } else if (record.dataUrl) {
     customStickerPhotoUrl = record.dataUrl;
+  } else if (record.cloudUrl) {
+    customStickerPhotoUrl = record.cloudUrl;
   } else {
     customStickerPhotoUrl = '';
   }
@@ -5060,16 +5130,32 @@ function applyActiveStickerRecord(record) {
     name: record.name || 'Foto Stiker',
     size: record.size || 0,
     type: record.type || '',
-    shared: !!record.shared
+    cloudFileId: record.cloudFileId || '',
+    uploadDate: record.uploadDate || ''
   };
   renderStickerPhotoUI();
 }
 
 async function initCustomStickerPhoto() {
   initStickerPhotoDropzone();
-  const record = await loadStickerPhotoFromDB();
-  // Prioritas: upload pribadi di perangkat ini > stiker bawaan bersama > ikon standar
-  applyActiveStickerRecord(record || getSharedStickerRecord());
+  const localRecord = await loadStickerPhotoFromDB();
+  const cloudMeta = loadCloudStickerMetaFromLocal();
+
+  // Jika ada cache lokal yang cocok dengan cloud (atau belum sync), tampilkan instan sambil menunggu syncStorageWithCloud
+  if (cloudMeta && cloudMeta.cloudFileId) {
+    if (localRecord && localRecord.cloudFileId === cloudMeta.cloudFileId) {
+      applyActiveStickerRecord(localRecord);
+    } else {
+      applyActiveStickerRecord(cloudMeta);
+    }
+    updateStickerSyncStatusUI('ok', 'Cloud Tersinkron');
+  } else if (localRecord) {
+    applyActiveStickerRecord(localRecord);
+    updateStickerSyncStatusUI(getGasWebhookUrl() ? 'syncing' : 'warning', getGasWebhookUrl() ? 'Menyinkronkan...' : 'Tersimpan Lokal');
+  } else {
+    applyActiveStickerRecord(null);
+    updateStickerSyncStatusUI(getGasWebhookUrl() ? 'syncing' : 'warning', getGasWebhookUrl() ? 'Menghubungkan...' : 'Cloud Belum Diatur');
+  }
 }
 
 function initStickerPhotoDropzone() {
@@ -5125,6 +5211,131 @@ function handleStickerPhotoUpload(event) {
   processStickerPhotoFile(file);
 }
 
+async function fetchCloudStickerEntries(webhookUrl) {
+  try {
+    const resp = await fetch(webhookUrl, {
+      method: 'POST',
+      mode: 'cors',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'getSyncData' })
+    });
+    const res = await resp.json();
+    if (res && res.success && Array.isArray(res.files)) {
+      return res.files.filter(f => f && (f.fileName || f.name || '').trim().startsWith(CLOUD_STICKER_PREFIX));
+    }
+  } catch (e) {
+    console.warn('fetchCloudStickerEntries skip:', e);
+  }
+  return [];
+}
+
+async function deleteCloudStickerFilesByIds(idsToDelete, webhookUrl) {
+  const uniqueIds = Array.from(new Set((idsToDelete || []).filter(id => id && !String(id).startsWith('file-'))));
+  for (const fileId of uniqueIds) {
+    try {
+      await fetch(webhookUrl, {
+        method: 'POST',
+        mode: 'cors',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'deleteFile', fileId })
+      });
+    } catch (e) {
+      console.warn('Gagal menghapus foto stiker lama di Drive:', fileId, e);
+    }
+  }
+}
+
+function extractStickerTimestamp(entry) {
+  const rawName = (entry.fileName || entry.name || '').trim();
+  const m = rawName.match(/^__sticker_sukses_(\d+)__/);
+  if (m && m[1]) return parseInt(m[1], 10) || 0;
+  const parsed = Date.parse((entry.uploadDate || entry.date || '').replace(' ', 'T'));
+  return isNaN(parsed) ? 0 : parsed;
+}
+
+function syncStickerStateFromCloudFiles(cloudStickerEntries) {
+  const list = Array.isArray(cloudStickerEntries) ? [...cloudStickerEntries] : [];
+  knownCloudStickerIds = list.map(f => f.id).filter(Boolean);
+
+  if (list.length === 0) {
+    // Cloud tidak punya foto stiker (belum ada atau baru saja dihapus dari cloud)
+    const existingCloud = loadCloudStickerMetaFromLocal();
+    if (existingCloud || (customStickerPhotoMeta && customStickerPhotoMeta.cloudFileId)) {
+      saveCloudStickerMetaToLocal(null);
+      deleteStickerPhotoFromDB();
+      applyActiveStickerRecord(null);
+    }
+    updateStickerSyncStatusUI('ok', 'Cloud Tersinkron');
+    return;
+  }
+
+  // Ambil berkas stiker paling baru di Google Drive
+  list.sort((a, b) => extractStickerTimestamp(b) - extractStickerTimestamp(a));
+  const latest = list[0];
+  const rawName = (latest.fileName || latest.name || '').trim();
+  const displayName = stripCloudStickerPrefix(rawName);
+  const cloudUrls = getGoogleDriveStickerUrls(latest.id, displayName);
+  const primaryCloudUrl = cloudUrls[0] || latest.url || '';
+
+  const currentCloudId = customStickerPhotoMeta ? customStickerPhotoMeta.cloudFileId : '';
+  if (currentCloudId === latest.id && customStickerPhotoUrl) {
+    updateStickerSyncStatusUI('ok', 'Cloud Tersinkron');
+    return;
+  }
+
+  const cloudMeta = {
+    cloudFileId: latest.id,
+    cloudUrl: primaryCloudUrl,
+    name: displayName,
+    size: latest.size || 0,
+    type: '',
+    uploadDate: latest.uploadDate || latest.date || ''
+  };
+
+  saveCloudStickerMetaToLocal(cloudMeta);
+  applyActiveStickerRecord(cloudMeta);
+  updateStickerSyncStatusUI('ok', 'Cloud Tersinkron');
+}
+
+async function syncStickerPhotoWithCloud(silent = false) {
+  const url = getGasWebhookUrl();
+  const btn = document.getElementById('btn-sync-sticker');
+  const origHtml = btn ? btn.innerHTML : '';
+
+  if (!url) {
+    updateStickerSyncStatusUI('warning', 'Cloud Belum Diatur');
+    if (!silent) showToast('⚠️ Webhook Google Drive belum diatur.');
+    return;
+  }
+
+  updateStickerSyncStatusUI('syncing', 'Menyinkronkan...');
+  if (btn && !silent) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>Sinkronisasi...</span>';
+  }
+
+  try {
+    const entries = await fetchCloudStickerEntries(url);
+    syncStickerStateFromCloudFiles(entries);
+    if (!silent) {
+      showToast(entries.length > 0
+        ? '✅ Foto stiker berhasil disinkronkan dari Cloud Google Drive!'
+        : '✅ Sinkronisasi selesai. Saat ini belum ada foto stiker di Cloud.');
+    }
+  } catch (err) {
+    console.warn('Sticker cloud sync error:', err);
+    updateStickerSyncStatusUI('error', 'Gagal Cloud');
+    if (!silent) showToast('❌ Gagal menyinkronkan foto stiker dari cloud.');
+  } finally {
+    if (btn && !silent) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+}
+
 async function processStickerPhotoFile(file) {
   showStickerUploadError('');
   if (!file || !file.type || !file.type.startsWith('image/')) {
@@ -5142,33 +5353,135 @@ async function processStickerPhotoFile(file) {
     return;
   }
 
+  const webhookUrl = getGasWebhookUrl();
+  const sanitizedFileName = (file.name || 'stiker.png').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const cloudFileName = `${CLOUD_STICKER_PREFIX}${Date.now()}__${sanitizedFileName}`;
+
+  if (webhookUrl) {
+    showSaveLoadingOverlay('Mengunggah Foto Stiker ke Cloud...', 'Menyimpan foto baru dan menghapus foto lama di Google Drive agar tersinkron ke semua laptop...');
+    updateStickerSyncStatusUI('syncing', 'Mengunggah ke Cloud...');
+  }
+
   try {
+    let cloudFileId = '';
+    let cloudUrl = '';
+
+    if (webhookUrl) {
+      // 1. Kumpulkan ID foto stiker lama di Drive untuk segera dihapus saat foto baru berhasil terunggah
+      const existingEntries = await fetchCloudStickerEntries(webhookUrl);
+      const oldIds = [
+        ...knownCloudStickerIds,
+        ...existingEntries.map(f => f.id)
+      ];
+      if (customStickerPhotoMeta && customStickerPhotoMeta.cloudFileId) {
+        oldIds.push(customStickerPhotoMeta.cloudFileId);
+      }
+
+      // 2. Unggah foto baru ke Google Drive (folder root/Umum agar tidak mengotori folder peserta)
+      const dataUrl = await readBlobAsDataUrl(file);
+      const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        mode: 'cors',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          fileName: cloudFileName,
+          mimeType: file.type || 'image/png',
+          folderName: 'Umum',
+          base64: base64Data
+        })
+      });
+      const result = await resp.json();
+      if (!result || !result.success || !result.file || !result.file.id) {
+        throw new Error((result && result.error) || 'Gagal mengunggah foto stiker ke Google Drive');
+      }
+
+      cloudFileId = result.file.id;
+      cloudUrl = getGoogleDriveStickerUrls(cloudFileId, file.name)[0] || result.url;
+
+      // 3. Hapus seluruh foto stiker lama di Google Drive agar tidak menumpuk
+      const idsToTrash = oldIds.filter(id => id && id !== cloudFileId);
+      if (idsToTrash.length > 0) {
+        await deleteCloudStickerFilesByIds(idsToTrash, webhookUrl);
+      }
+      knownCloudStickerIds = [cloudFileId];
+    }
+
     const record = {
       blob: file,
       name: file.name,
       size: file.size,
       type: file.type,
+      cloudFileId,
+      cloudUrl,
       updatedAt: Date.now()
     };
+
     await saveStickerPhotoToDB(record);
+    if (cloudFileId) {
+      saveCloudStickerMetaToLocal({
+        cloudFileId,
+        cloudUrl,
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        uploadDate: new Date().toISOString()
+      });
+      updateStickerSyncStatusUI('ok', 'Cloud Tersinkron');
+    } else {
+      updateStickerSyncStatusUI('warning', 'Tersimpan Lokal');
+    }
+
     applyActiveStickerRecord(record);
-    showToast('✓ Foto stiker sukses berhasil disimpan!');
+    showToast(cloudFileId
+      ? '✓ Foto stiker diperbarui di Cloud! Foto lama di Drive dihapus & siap sinkron ke semua teman.'
+      : '✓ Foto stiker disimpan secara lokal.');
   } catch (err) {
     console.error('Gagal menyimpan foto stiker:', err);
-    const msg = 'Gagal menyimpan foto di browser (kapasitas penyimpanan penuh). Coba gambar berukuran lebih kecil.';
+    updateStickerSyncStatusUI('error', 'Gagal Upload Cloud');
+    const msg = 'Gagal mengunggah foto stiker ke Cloud Google Drive: ' + (err.message || 'Periksa koneksi internet.');
     showStickerUploadError(msg);
     showToast('❌ ' + msg);
+  } finally {
+    hideSaveLoadingOverlay();
   }
 }
 
 async function removeCustomStickerPhoto() {
   showStickerUploadError('');
-  await deleteStickerPhotoFromDB();
-  const shared = getSharedStickerRecord();
-  applyActiveStickerRecord(shared);
-  showToast(shared
-    ? '✓ Foto stiker dihapus. Kembali ke stiker bawaan bersama (sinkron semua perangkat).'
-    : '✓ Foto stiker dihapus. Popup kembali menggunakan ikon sukses standar.');
+  const webhookUrl = getGasWebhookUrl();
+
+  if (webhookUrl) {
+    showSaveLoadingOverlay('Menghapus Foto Stiker...', 'Menghapus berkas foto dari perangkat dan Google Drive bersama...');
+    updateStickerSyncStatusUI('syncing', 'Menghapus di Cloud...');
+  }
+
+  try {
+    if (webhookUrl) {
+      const existingEntries = await fetchCloudStickerEntries(webhookUrl);
+      const idsToTrash = [
+        ...knownCloudStickerIds,
+        ...existingEntries.map(f => f.id)
+      ];
+      if (customStickerPhotoMeta && customStickerPhotoMeta.cloudFileId) {
+        idsToTrash.push(customStickerPhotoMeta.cloudFileId);
+      }
+      await deleteCloudStickerFilesByIds(idsToTrash, webhookUrl);
+      knownCloudStickerIds = [];
+      updateStickerSyncStatusUI('ok', 'Cloud Tersinkron');
+    }
+
+    saveCloudStickerMetaToLocal(null);
+    await deleteStickerPhotoFromDB();
+    applyActiveStickerRecord(null);
+    showToast('✓ Foto stiker dihapus dari perangkat & Google Drive. Semua perangkat kembali ke ikon standar.');
+  } catch (err) {
+    console.warn('Remove sticker error:', err);
+    showToast('❌ Gagal menghapus foto stiker di cloud.');
+  } finally {
+    hideSaveLoadingOverlay();
+  }
 }
 
 function renderStickerPhotoUI() {
@@ -5181,25 +5494,33 @@ function renderStickerPhotoUI() {
   const removeBtn = document.getElementById('btn-remove-sticker-photo');
 
   if (customStickerPhotoUrl) {
-    const isSharedOnly = !!(customStickerPhotoMeta && customStickerPhotoMeta.shared);
+    const isCloudSynced = !!(customStickerPhotoMeta && customStickerPhotoMeta.cloudFileId);
     if (previewImg) {
+      previewImg.dataset.cloudFileId = (customStickerPhotoMeta && customStickerPhotoMeta.cloudFileId) || '';
+      previewImg.dataset.cloudFileName = (customStickerPhotoMeta && customStickerPhotoMeta.name) || '';
+      previewImg.dataset.fallbackStep = '0';
       previewImg.src = customStickerPhotoUrl;
       previewImg.style.display = 'block';
     }
     if (emptyPreview) emptyPreview.style.display = 'none';
-    if (captionEl) captionEl.textContent = isSharedOnly
-      ? 'Stiker bawaan bersama aktif (sinkron semua perangkat)'
-      : 'Foto stiker khusus Anda aktif';
+    if (captionEl) {
+      captionEl.textContent = isCloudSynced
+        ? 'Foto stiker Cloud aktif (sinkron semua perangkat)'
+        : 'Foto stiker lokal aktif';
+    }
     if (metaDot) metaDot.classList.add('active');
     if (metaText && customStickerPhotoMeta) {
-      const prefix = isSharedOnly ? 'Bawaan: ' : 'Aktif: ';
-      metaText.textContent = prefix + `${customStickerPhotoMeta.name} (${formatFileSizeBytes(customStickerPhotoMeta.size)})`;
+      const prefix = isCloudSynced ? 'Aktif di Cloud: ' : 'Aktif Lokal: ';
+      const sizePart = customStickerPhotoMeta.size ? ` (${formatFileSizeBytes(customStickerPhotoMeta.size)})` : '';
+      metaText.textContent = prefix + `${customStickerPhotoMeta.name}${sizePart}`;
     }
-    if (uploadBtnLabel) uploadBtnLabel.textContent = isSharedOnly ? 'Ganti Foto (Maks. 5 MB)' : 'Ubah Foto (Maks. 5 MB)';
-    if (removeBtn) removeBtn.style.display = isSharedOnly ? 'none' : 'inline-flex';
+    if (uploadBtnLabel) uploadBtnLabel.textContent = 'Ubah Foto (Maks. 5 MB)';
+    if (removeBtn) removeBtn.style.display = 'inline-flex';
   } else {
     if (previewImg) {
       previewImg.removeAttribute('src');
+      previewImg.dataset.cloudFileId = '';
+      previewImg.dataset.fallbackStep = '0';
       previewImg.style.display = 'none';
     }
     if (emptyPreview) emptyPreview.style.display = 'flex';
@@ -5218,12 +5539,17 @@ function syncModalStickerVisual() {
   if (!card || !modalImg || !defaultBadge) return;
 
   if (customStickerPhotoUrl) {
+    modalImg.dataset.cloudFileId = (customStickerPhotoMeta && customStickerPhotoMeta.cloudFileId) || '';
+    modalImg.dataset.cloudFileName = (customStickerPhotoMeta && customStickerPhotoMeta.name) || '';
+    modalImg.dataset.fallbackStep = '0';
     modalImg.src = customStickerPhotoUrl;
     modalImg.style.display = 'block';
     defaultBadge.style.display = 'none';
     card.classList.remove('has-default-badge');
   } else {
     modalImg.removeAttribute('src');
+    modalImg.dataset.cloudFileId = '';
+    modalImg.dataset.fallbackStep = '0';
     modalImg.style.display = 'none';
     defaultBadge.style.display = 'flex';
     card.classList.add('has-default-badge');
@@ -6480,7 +6806,7 @@ async function importDriveLinksFromInput() {
 // ============================================================
 // LIVE APP VERSION WATCHER (AUTO-RELOAD ON NEW CODE DEPLOY)
 // ============================================================
-const CURRENT_APP_BUILD = 1797007531684;
+const CURRENT_APP_BUILD = 1797008340006;
 const VERSION_CHECK_INTERVAL_MS = 15000;
 
 async function checkForAppUpdates() {

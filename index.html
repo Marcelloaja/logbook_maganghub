@@ -681,9 +681,17 @@
       <div class="page-header">
         <div>
           <h1 class="page-title">Foto Stiker Sukses Simpan</h1>
-          <p class="page-sub">Atur foto atau stiker pribadi yang muncul saat popup berhasil menekan tombol Simpan &amp; Dapatkan Link (maksimal 5 MB).</p>
+          <p class="page-sub">Atur foto atau stiker yang muncul saat popup berhasil menekan Simpan &amp; Dapatkan Link &bull; Tersinkron Cloud ke seluruh perangkat (maksimal 5 MB).</p>
         </div>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div class="sync-status-pill" id="sticker-sync-status-pill" onclick="syncStickerPhotoWithCloud(false)" style="cursor:pointer; margin:0;" title="Klik untuk sinkronkan foto stiker dari cloud Google Drive">
+            <span class="sync-dot sync-dot-syncing" id="sticker-sync-dot"></span>
+            <span id="sticker-sync-label" style="font-size:11.5px; font-weight:700;">Menghubungkan...</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-sticker" onclick="syncStickerPhotoWithCloud(false)" title="Ambil foto stiker terbaru dari Cloud Google Drive">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 11-.57-8.38l5.67-5.67"/></svg>
+            <span>Sinkronkan Cloud</span>
+          </button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="previewCustomStickerPopup()">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             <span>Pratinjau Popup</span>
@@ -703,8 +711,8 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             </div>
             <div>
-              <h2 class="card-title">Unggah Foto / Stiker Custom</h2>
-              <p class="card-desc">Tersimpan langsung di browser perangkat Anda dan otomatis dipakai setiap selesai menyimpan logbook.</p>
+              <h2 class="card-title">Unggah Foto / Stiker Cloud Bersama</h2>
+              <p class="card-desc">Saat foto baru diunggah atau diganti, berkas lama di Google Drive otomatis dihapus dan seluruh laptop peserta langsung tersinkron.</p>
             </div>
           </div>
 
@@ -755,7 +763,7 @@
 
           <div class="sticker-preview-stage">
             <div class="sticker-preview-visual">
-              <img src="" alt="Pratinjau Foto Stiker" class="sticker-preview-img" id="sticker-settings-preview-img" style="display: none;" />
+              <img src="" alt="Pratinjau Foto Stiker" class="sticker-preview-img" id="sticker-settings-preview-img" style="display: none;" onerror="handleStickerImgFallback(this)" />
               <div class="sticker-default-badge sticker-default-badge-preview" id="sticker-settings-empty-preview">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
@@ -916,6 +924,7 @@ function handleGetSyncData() {
   var rootFiles = rootFolder.getFiles();
   while (rootFiles.hasNext()) {
     var rFile = rootFiles.next();
+    if (rFile.getName() === "dokumentasi_links.json") continue;
     var rExt = rFile.getName().toLowerCase().indexOf(".docx") !== -1 ? "docx" : "pdf";
     files.push({
       id: rFile.getId(),
@@ -1293,7 +1302,7 @@ function doPost(e) {
 
       <!-- Sticker Graphic with Natural Rubber-Band Pop Animation -->
       <div class="sticker-img-wrapper" id="submit-sticker-img-wrapper">
-        <img src="" alt="Stiker Berhasil Submit" class="sticker-img" id="submit-sticker-img" style="display: none;" />
+        <img src="" alt="Stiker Berhasil Submit" class="sticker-img" id="submit-sticker-img" style="display: none;" onerror="handleStickerImgFallback(this)" />
         <div class="sticker-default-badge" id="submit-sticker-default-badge" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
@@ -1631,7 +1640,6 @@ function doPost(e) {
   <!-- Official Logo & Header Base64 (Guaranteed Offline & Zero CORS/Taint Errors) -->
   <script src="assets/logo-data.js"></script>
   <script src="assets/header-data.js"></script>
-  <script src="assets/sticker-data.js"></script>
 
   <!-- Main Logic -->
   <script src="app.js"></script>

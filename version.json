@@ -1,5 +1,5 @@
 {
-  "version": "2.9.0",
-  "buildTime": 1797007531684,
-  "description": "Tambah fitur drag & drop dan upload file lokal langsung ke folder Google Drive"
+  "version": "2.10.0",
+  "buildTime": 1797008340006,
+  "description": "Sinkronisasi Cloud Google Drive untuk Foto Stiker Sukses (auto-hapus foto lama saat update)"
 }
