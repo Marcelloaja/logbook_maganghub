@@ -2719,6 +2719,7 @@ function initStorageHub() {
   loadSavedDriveConfigs();
   loadStorageData();
   renderStorageFolders();
+  initFolderFileDropzone();
   // Sinkronisasi pertama saat halaman dimuat
   syncStorageWithCloud(true);
   // Mulai auto-sync periodik setiap 30 detik
@@ -2964,7 +2965,7 @@ async function syncStorageWithCloud(silent = true) {
         res.files.forEach(c => {
           if (!c || (!c.fileName && !c.name)) return;
           const fname = (c.fileName || c.name || '').trim();
-          const ext = fname.toLowerCase().endsWith('.docx') ? 'docx' : 'pdf';
+          const extInfo = getFileExtensionInfo(fname, c.format);
           const fileId = c.id || ('file-' + fname);
 
           cloudFileMap.set(fileId, {
@@ -2972,7 +2973,7 @@ async function syncStorageWithCloud(silent = true) {
             folderId: c.folderId,
             folderName: (c.folderName || '').trim(),
             fileName: fname,
-            format: c.format || ext,
+            format: extInfo.formatKey,
             uploadDate: c.uploadDate || c.date || '',
             url: c.url,
             size: c.size,
@@ -3442,9 +3443,9 @@ function renderFolderFiles(folderId) {
 
   tbody.innerHTML = files.map(file => {
     const fname = (file.fileName || file.name || 'Dokumen Logbook').trim();
-    const isPdf = file.format === 'pdf' || fname.toLowerCase().endsWith('.pdf');
-    const badgeHtml = isPdf ? '<span class="badge-pdf">PDF</span>' : '<span class="badge-word">Word</span>';
-    const iconColor = isPdf ? '#dc2626' : '#2563eb';
+    const extInfo = getFileExtensionInfo(fname, file.format);
+    const badgeHtml = `<span class="${extInfo.badgeClass}">${escapeHtml(extInfo.badgeLabel)}</span>`;
+    const iconColor = extInfo.iconColor;
     const uploadDateStr = file.uploadDate || file.date || '-';
     return `
       <tr>
@@ -3474,6 +3475,275 @@ function renderFolderFiles(folderId) {
       </tr>
     `;
   }).join('');
+}
+
+const MAX_FOLDER_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB per file
+
+const FILE_BADGE_MAP = {
+  pdf: { badgeClass: 'badge-pdf', badgeLabel: 'PDF', iconColor: '#dc2626' },
+  doc: { badgeClass: 'badge-word', badgeLabel: 'Word', iconColor: '#2563eb' },
+  docx: { badgeClass: 'badge-word', badgeLabel: 'Word', iconColor: '#2563eb' },
+  word: { badgeClass: 'badge-word', badgeLabel: 'Word', iconColor: '#2563eb' },
+  xls: { badgeClass: 'badge-excel', badgeLabel: 'Excel', iconColor: '#15803d' },
+  xlsx: { badgeClass: 'badge-excel', badgeLabel: 'Excel', iconColor: '#15803d' },
+  csv: { badgeClass: 'badge-excel', badgeLabel: 'CSV', iconColor: '#15803d' },
+  ppt: { badgeClass: 'badge-ppt', badgeLabel: 'PPT', iconColor: '#c2410c' },
+  pptx: { badgeClass: 'badge-ppt', badgeLabel: 'PPT', iconColor: '#c2410c' },
+  png: { badgeClass: 'badge-image', badgeLabel: 'PNG', iconColor: '#7e22ce' },
+  jpg: { badgeClass: 'badge-image', badgeLabel: 'JPG', iconColor: '#7e22ce' },
+  jpeg: { badgeClass: 'badge-image', badgeLabel: 'JPEG', iconColor: '#7e22ce' },
+  webp: { badgeClass: 'badge-image', badgeLabel: 'WEBP', iconColor: '#7e22ce' },
+  gif: { badgeClass: 'badge-image', badgeLabel: 'GIF', iconColor: '#7e22ce' },
+  svg: { badgeClass: 'badge-image', badgeLabel: 'SVG', iconColor: '#7e22ce' }
+};
+
+function getFileExtensionInfo(fileName, fallbackFormat = '') {
+  const clean = (fileName || '').trim().toLowerCase();
+  const dotIdx = clean.lastIndexOf('.');
+  const rawExt = (dotIdx > 0 && dotIdx < clean.length - 1) ? clean.slice(dotIdx + 1) : '';
+  const key = rawExt || (fallbackFormat || '').toLowerCase() || 'file';
+  if (FILE_BADGE_MAP[key]) {
+    return { formatKey: key, ...FILE_BADGE_MAP[key] };
+  }
+  return {
+    formatKey: key,
+    badgeClass: 'badge-other',
+    badgeLabel: key.slice(0, 6).toUpperCase(),
+    iconColor: '#475569'
+  };
+}
+
+function readBlobAsDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Shared upload pipeline for both generated logbook documents and local drag-and-drop files.
+ */
+async function uploadBlobToCurrentFolder(blob, fileName, mimeType, folder, options = {}) {
+  const webhookUrl = getGasWebhookUrl();
+  const formatKey = options.formatKey || getFileExtensionInfo(fileName).formatKey;
+  let finalUrl = '';
+  let isCloud = false;
+  let fileCloudId = '';
+
+  if (webhookUrl) {
+    const dataUrl = await readBlobAsDataUrl(blob);
+    const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+
+    const payload = {
+      fileName: fileName,
+      mimeType: mimeType || blob.type || 'application/octet-stream',
+      folderName: folder.name,
+      base64: base64Data
+    };
+
+    try {
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        mode: 'cors',
+        redirect: 'follow',
+        body: JSON.stringify(payload),
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+      });
+
+      const result = await resp.json();
+      if (!result.success) {
+        throw new Error(result.error || 'Gagal menyimpan ke Google Drive bersama');
+      }
+      finalUrl = result.url;
+      isCloud = true;
+      if (result.file && result.file.id) {
+        fileCloudId = result.file.id;
+      }
+    } catch (uploadErr) {
+      console.warn('Cloud upload failed, falling back to local storage:', uploadErr);
+      finalUrl = dataUrl;
+      isCloud = false;
+      if (options.showCloudErrorDialog) {
+        showCustomConfirmDialog({
+          title: '⚠️ Google Drive Terkendala',
+          message: `
+            Dokumen Anda <strong>tetap tersimpan aman di Storage Website</strong>.<br/><br/>
+            Untuk mengaktifkan sinkronisasi otomatis ke Google Drive bersama:<br/>
+            1. Buka <strong>script.google.com</strong> &gt; <strong>Deploy &gt; Manage deployments</strong><br/>
+            2. Klik Edit (Pensil) &gt; Version: <strong>"New version"</strong><br/>
+            3. Who has access: WAJIB pilih <strong>"Anyone" (Siapa saja)</strong><br/>
+            4. Klik <strong>Deploy</strong>!
+          `,
+          subtext: 'Setelah diperbaiki, seluruh peserta magang bisa menyimpan berkas langsung ke cloud.',
+          confirmText: 'Buka Panduan',
+          cancelText: 'Tutup',
+          isDanger: false
+        }).then(ok => {
+          if (ok) openScriptModal();
+        });
+      }
+    }
+  } else {
+    finalUrl = await readBlobAsDataUrl(blob);
+  }
+
+  const newFile = {
+    id: fileCloudId || ('file-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+    folderId: folder.id,
+    folderName: folder.name,
+    fileName: fileName,
+    format: formatKey,
+    uploadDate: new Date().toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    url: finalUrl,
+    size: blob.size,
+    isCloud: isCloud
+  };
+
+  storageFiles.unshift(newFile);
+  saveStorageFiles();
+  return newFile;
+}
+
+function initFolderFileDropzone() {
+  const dropzone = document.getElementById('folder-file-dropzone');
+  const card = document.getElementById('folder-files-card');
+  if (!card || card.dataset.dropBound === '1') return;
+  card.dataset.dropBound = '1';
+
+  ['dragenter', 'dragover'].forEach(evtName => {
+    card.addEventListener(evtName, (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dropzone) dropzone.classList.add('dragover');
+        card.classList.add('dragover');
+      }
+    });
+  });
+
+  card.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.relatedTarget || !card.contains(e.relatedTarget)) {
+      if (dropzone) dropzone.classList.remove('dragover');
+      card.classList.remove('dragover');
+    }
+  });
+
+  card.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dropzone) dropzone.classList.remove('dragover');
+    card.classList.remove('dragover');
+    const files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
+    if (files.length > 0) {
+      uploadLocalFilesToCurrentFolder(files);
+    }
+  });
+}
+
+function triggerFolderLocalFilePicker() {
+  const folder = getCurrentActiveFolder();
+  if (!folder) {
+    showToast('Pilih atau buka folder terlebih dahulu!');
+    return;
+  }
+  const input = document.getElementById('folder-local-file-input');
+  if (input) input.click();
+}
+
+function handleFolderLocalFileSelect(event) {
+  const files = event?.target?.files ? Array.from(event.target.files) : [];
+  if (event && event.target) event.target.value = '';
+  if (files.length > 0) {
+    uploadLocalFilesToCurrentFolder(files);
+  }
+}
+
+async function uploadLocalFilesToCurrentFolder(fileList) {
+  const folder = getCurrentActiveFolder();
+  if (!folder) {
+    showToast('Pilih atau buka folder terlebih dahulu!');
+    return;
+  }
+
+  const validFiles = [];
+  const skippedMessages = [];
+
+  Array.from(fileList).forEach(file => {
+    if (!file) return;
+    if (file.size === 0) {
+      skippedMessages.push(`${file.name} kosong (0 B)`);
+      return;
+    }
+    if (file.size > MAX_FOLDER_UPLOAD_BYTES) {
+      skippedMessages.push(`${file.name} melebihi batas 20 MB`);
+      return;
+    }
+    validFiles.push(file);
+  });
+
+  if (skippedMessages.length > 0) {
+    showToast('⚠️ Dilewati: ' + skippedMessages.join(', '));
+  }
+  if (validFiles.length === 0) return;
+
+  const uploadBtn = document.getElementById('btn-upload-local-file');
+  const origBtnHtml = uploadBtn ? uploadBtn.innerHTML : '';
+  if (uploadBtn) {
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = 'Mengunggah...';
+  }
+
+  let cloudCount = 0;
+  let localCount = 0;
+  let lastResult = null;
+  let lastBlob = null;
+
+  try {
+    for (let i = 0; i < validFiles.length; i++) {
+      const file = validFiles[i];
+      showSaveLoadingOverlay(
+        `Mengunggah Berkas (${i + 1}/${validFiles.length})...`,
+        `Menyimpan "${file.name}" ke folder ${folder.name}...`
+      );
+      const saved = await uploadBlobToCurrentFolder(
+        file,
+        file.name,
+        file.type || 'application/octet-stream',
+        folder,
+        { showCloudErrorDialog: i === 0 }
+      );
+      lastResult = saved;
+      lastBlob = file;
+      if (saved.isCloud) cloudCount++;
+      else localCount++;
+    }
+
+    if (lastResult) {
+      displayStorageResult(lastResult.url, lastResult.fileName, lastResult.isCloud, lastBlob);
+    }
+    renderFolderFiles(folder.id);
+    renderStorageFolders();
+
+    if (cloudCount > 0) {
+      setTimeout(() => syncStorageWithCloud(true), 1200);
+      showToast(`🎉 ${cloudCount} berkas berhasil diunggah ke Google Drive folder "${folder.name}"!`);
+    } else if (localCount > 0) {
+      showToast(`✓ ${localCount} berkas disimpan ke Storage Website.`);
+    }
+  } catch (err) {
+    console.error('Local file upload error:', err);
+    showToast('❌ Gagal mengunggah file: ' + err.message);
+  } finally {
+    hideSaveLoadingOverlay();
+    if (uploadBtn) {
+      uploadBtn.disabled = false;
+      uploadBtn.innerHTML = origBtnHtml;
+    }
+  }
 }
 
 // 1-Click Save Logbook to Current Folder
@@ -3536,102 +3806,23 @@ async function saveActiveLogbookToCurrentFolder() {
       blob = await generateWordBlob(data);
     }
 
-    const webhookUrl = getGasWebhookUrl();
-    let finalUrl = '';
-    let isCloud = false;
-    let fileCloudId = '';
-
-    if (webhookUrl) {
+    if (getGasWebhookUrl()) {
       btn.textContent = 'Mengunggah ke Google Drive Bersama...';
-      const base64Data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-
-      const payload = {
-        fileName: fileName,
-        mimeType: mimeType,
-        folderName: folder.name,
-        base64: base64Data
-      };
-
-      try {
-        const resp = await fetch(webhookUrl, {
-          method: 'POST',
-          mode: 'cors',
-          redirect: 'follow',
-          body: JSON.stringify(payload),
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' }
-        });
-
-        const result = await resp.json();
-        if (!result.success) {
-          throw new Error(result.error || 'Gagal menyimpan ke Google Drive bersama');
-        }
-        finalUrl = result.url;
-        isCloud = true;
-        if (result.file && result.file.id) {
-          fileCloudId = result.file.id;
-        }
-        setTimeout(() => syncStorageWithCloud(true), 1200);
-      } catch (uploadErr) {
-        console.warn('Cloud upload failed, falling back to local storage:', uploadErr);
-        const dataUrl = await new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.readAsDataURL(blob);
-        });
-        finalUrl = dataUrl;
-        isCloud = false;
-
-        showCustomConfirmDialog({
-          title: '⚠️ Google Drive Terkendala',
-          message: `
-            Dokumen Anda <strong>tetap tersimpan aman di Storage Website</strong>.<br/><br/>
-            Untuk mengaktifkan sinkronisasi otomatis ke Google Drive bersama:<br/>
-            1. Buka <strong>script.google.com</strong> &gt; <strong>Deploy &gt; Manage deployments</strong><br/>
-            2. Klik Edit (Pensil) &gt; Version: <strong>"New version"</strong><br/>
-            3. Who has access: WAJIB pilih <strong>"Anyone" (Siapa saja)</strong><br/>
-            4. Klik <strong>Deploy</strong>!
-          `,
-          subtext: 'Setelah diperbaiki, seluruh peserta magang bisa menyimpan berkas langsung ke cloud.',
-          confirmText: 'Buka Panduan',
-          cancelText: 'Tutup',
-          isDanger: false
-        }).then(ok => {
-          if (ok) openScriptModal();
-        });
-      }
-    } else {
-      // Local Hub Mode (Creates permanent data URL for instant sharing / preview)
-      const dataUrl = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.readAsDataURL(blob);
-      });
-      finalUrl = dataUrl;
     }
 
-    const newFile = {
-      id: fileCloudId || ('file-' + Date.now()),
-      folderId: folder.id,
-      folderName: folder.name,
-      fileName: fileName,
-      format: format,
-      uploadDate: new Date().toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-      url: finalUrl,
-      isCloud: isCloud
-    };
+    const newFile = await uploadBlobToCurrentFolder(blob, fileName, mimeType, folder, {
+      formatKey: format,
+      showCloudErrorDialog: true
+    });
 
-    storageFiles.unshift(newFile);
-    saveStorageFiles();
+    if (newFile.isCloud) {
+      setTimeout(() => syncStorageWithCloud(true), 1200);
+    }
 
-    displayStorageResult(finalUrl, fileName, isCloud, blob);
+    displayStorageResult(newFile.url, newFile.fileName, newFile.isCloud, blob);
     renderFolderFiles(folder.id);
 
-    if (isCloud) {
+    if (newFile.isCloud) {
       showToast('🎉 Logbook berhasil tersimpan di Google Drive bersama!');
     } else {
       showToast('✓ Logbook berhasil disimpan ke Storage Website!');
@@ -3640,9 +3831,9 @@ async function saveActiveLogbookToCurrentFolder() {
     // Tampilkan stiker perayaan "YEAY! BERHASIL SUBMIT!" di tengah layar
     setTimeout(() => {
       showSubmitSuccessSticker({
-        url: finalUrl,
-        fileName: fileName,
-        isCloud: isCloud,
+        url: newFile.url,
+        fileName: newFile.fileName,
+        isCloud: newFile.isCloud,
         folderName: folder.name
       });
     }, 180);
@@ -6289,7 +6480,7 @@ async function importDriveLinksFromInput() {
 // ============================================================
 // LIVE APP VERSION WATCHER (AUTO-RELOAD ON NEW CODE DEPLOY)
 // ============================================================
-const CURRENT_APP_BUILD = 1796385550846;
+const CURRENT_APP_BUILD = 1797007531684;
 const VERSION_CHECK_INTERVAL_MS = 15000;
 
 async function checkForAppUpdates() {

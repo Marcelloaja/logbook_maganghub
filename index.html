@@ -537,15 +537,34 @@
           </div>
         </div>
 
-        <!-- Files List In This Folder -->
-        <div class="card folder-files-card">
-          <div class="card-header">
-            <div class="card-icon purple">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <!-- Files List & Local Upload In This Folder -->
+        <div class="card folder-files-card" id="folder-files-card">
+          <div class="card-header folder-files-card-header">
+            <div class="folder-files-header-left">
+              <div class="card-icon purple">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              </div>
+              <div>
+                <h3 class="card-title">Daftar Berkas &amp; Unggah File ke Folder</h3>
+                <p class="card-desc">Kelola riwayat logbook atau seret file langsung dari komputer/HP Anda ke folder Google Drive ini.</p>
+              </div>
             </div>
-            <div>
-              <h3 class="card-title">Daftar Berkas Logbook di Folder Ini</h3>
-              <p class="card-desc">Riwayat logbook yang pernah disimpan di folder ini. Anda dapat menyalin link atau mengunduh ulang kapan saja.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-upload-local-file" onclick="triggerFolderLocalFilePicker()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Unggah File Lokal</span>
+            </button>
+          </div>
+
+          <input type="file" id="folder-local-file-input" multiple style="display: none;" onchange="handleFolderLocalFileSelect(event)" />
+
+          <!-- Drag & Drop Zone for Local Files -> Cloud Drive -->
+          <div class="folder-file-dropzone" id="folder-file-dropzone" role="button" tabindex="0" onclick="triggerFolderLocalFilePicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();triggerFolderLocalFilePicker();}">
+            <div class="folder-dropzone-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <div class="folder-dropzone-text">
+              <div class="folder-dropzone-title">Seret &amp; lepas file ke sini, atau klik untuk pilih file</div>
+              <div class="folder-dropzone-sub">Mendukung PDF, Word, Excel, PowerPoint, Foto, ZIP, dll. &bull; Bisa multi-file (Maks. <strong>20 MB</strong> per file)</div>
             </div>
           </div>
 
@@ -564,7 +583,7 @@
           </div>
           <div class="empty-state" id="files-empty-state" style="display: none;">
             <div class="empty-icon">📄</div>
-            <p class="empty-text">Folder ini masih kosong. Klik tombol <strong>Simpan &amp; Dapatkan Link</strong> di atas untuk menyimpan logbook hari ini.</p>
+            <p class="empty-text">Folder ini masih kosong. Klik <strong>Simpan &amp; Dapatkan Link</strong> di atas atau <strong>seret file dari perangkat</strong> ke kotak unggah untuk menyimpannya ke cloud.</p>
           </div>
         </div>
       </div>
@@ -876,7 +895,8 @@ function handleGetSyncData() {
     var subFiles = sub.getFiles();
     while (subFiles.hasNext()) {
       var file = subFiles.next();
-      var fExt = file.getName().toLowerCase().indexOf(".docx") !== -1 ? "docx" : "pdf";
+      var fParts = file.getName().split(".");
+      var fExt = fParts.length > 1 ? fParts.pop().toLowerCase() : "file";
       files.push({
         id: file.getId(),
         folderId: fId,
@@ -1110,7 +1130,8 @@ function doPost(e) {
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 
     var fileUrl = "https://drive.google.com/file/d/" + file.getId() + "/view?usp=sharing";
-    var docExt = file.getName().toLowerCase().indexOf(".docx") !== -1 ? "docx" : "pdf";
+    var docParts = file.getName().split(".");
+    var docExt = docParts.length > 1 ? docParts.pop().toLowerCase() : "file";
     var fileObj = {
       id: file.getId(),
       folderId: targetFolder.getId(),
