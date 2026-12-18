@@ -1,5 +1,5 @@
 {
-  "version": "2.10.0",
-  "buildTime": 1797008340006,
-  "description": "Sinkronisasi Cloud Google Drive untuk Foto Stiker Sukses (auto-hapus foto lama saat update)"
+  "version": "2.11.0",
+  "buildTime": 1797559500000,
+  "description": "Tambah fitur Summary Pekerjaan Bulanan (siklus otomatis tgl 21 - 20) dengan pembacaan Drive/PDF/Word dan export PDF & Word"
 }

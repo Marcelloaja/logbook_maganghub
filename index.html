@@ -19,6 +19,15 @@
   </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
   
+  <!-- Libraries for PDF & Word Text Extraction (Summary Bulanan) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+    if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+  
   <!-- Driver.js CSS & JS for Interactive Guided Tour -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" />
   <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
@@ -55,6 +64,10 @@
       <a href="#" class="nav-item" id="nav-monev" onclick="openMonevModal(); return false;" title="Format Laporan Monev MagangHub Kemnaker (3 Clip)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
         <span>Format Monev Kemnaker</span>
+      </a>
+      <a href="#" class="nav-item" id="nav-summary" onclick="switchTab('summary',event)" title="Ringkasan Pekerjaan Bulanan Otomatis (Siklus Tanggal 21 - 20)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01"/><path d="M12 14h4"/><path d="M8 18h.01"/><path d="M12 18h4"/></svg>
+        <span>Summary Bulanan</span>
       </a>
       <a href="#" class="nav-item" id="nav-stickerphoto" onclick="switchTab('stickerphoto',event)" title="Upload atau Ubah Foto Stiker Sukses Simpan (Maks. 5 MB)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
@@ -779,6 +792,201 @@
         </div>
       </div>
     </section>
+
+    <!-- TAB 6: SUMMARY PEKERJAAN BULANAN (SIKLUS TANGGAL 21 - 20) -->
+    <section class="tab-content" id="tab-summary">
+      <div class="page-header summary-page-header">
+        <div>
+          <h1 class="page-title">Summary Pekerjaan Bulanan</h1>
+          <p class="page-sub">Rangkum pekerjaan 1 bulan otomatis per siklus <strong>tanggal 21 – 20</strong>, terbagi menjadi bidang utama &amp; Kolaborasi Lintas Bidang.</p>
+        </div>
+        <div class="summary-header-actions">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="collectMonthlyActivitiesFromAllSources()" title="Kumpulkan ulang data dari Drive, arsip web, dan file lokal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 11-.57-8.38l5.67-5.67"/></svg>
+            <span>Muat Data Periode</span>
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-generate-summary-top" onclick="generateMonthlySummaryAI()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/></svg>
+            <span>Buat Summary AI</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Card 1: Periode Siklus 21 - 20 & Identitas Peserta -->
+      <div class="card summary-config-card">
+        <div class="summary-period-bar">
+          <div class="summary-period-info">
+            <span class="summary-cycle-badge" id="summary-cycle-badge">Siklus Bulanan 21 – 20</span>
+            <h2 class="summary-period-title" id="summary-period-label">21 November 2026 – 20 Desember 2026</h2>
+            <p class="summary-period-sub">Periode berganti otomatis setiap tanggal 21 bulan berjalan.</p>
+          </div>
+          <div class="summary-period-controls">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="shiftSummaryPeriod(-1)" title="Geser ke siklus bulan sebelumnya">
+              &larr; Bulan Sebelumnya
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="resetSummaryPeriodToCurrent()" title="Kembali ke siklus 21 - 20 aktif saat ini">
+              Periode Aktif
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="shiftSummaryPeriod(1)" title="Geser ke siklus bulan berikutnya">
+              Bulan Berikutnya &rarr;
+            </button>
+          </div>
+        </div>
+
+        <div class="summary-config-grid">
+          <div class="form-group">
+            <label class="form-label" for="summary-nama">Nama Peserta Magang <span class="req">*</span></label>
+            <input type="text" id="summary-nama" class="form-input" placeholder="Otomatis dari form atau folder Drive..." oninput="renderMonthlySummaryPreview()" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="summary-role">Peran / Bidang Utama <span class="req">*</span></label>
+            <input type="text" id="summary-role" class="form-input" placeholder="Contoh: Filolog, Arsiparis, Perevitalisasi Bahasa dan Sastra" oninput="renderMonthlySummaryPreview()" />
+            <div class="summary-role-chips">
+              <button type="button" class="summary-role-chip" onclick="setSummaryRolePreset('Filolog')">Filolog</button>
+              <button type="button" class="summary-role-chip" onclick="setSummaryRolePreset('Arsiparis')">Arsiparis</button>
+              <button type="button" class="summary-role-chip" onclick="setSummaryRolePreset('Perevitalisasi Bahasa dan Sastra')">Perevitalisasi Bahasa dan Sastra</button>
+              <button type="button" class="summary-role-chip" onclick="setSummaryRolePreset('Tim Pelindungan')">Tim Pelindungan</button>
+              <button type="button" class="summary-role-chip" onclick="setSummaryRolePreset('Pranata Humas')">Pranata Humas</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="summary-folder-select">Folder Google Drive Sumber (Periode 21–20)</label>
+            <select id="summary-folder-select" class="form-select" onchange="handleSummaryFolderChange()">
+              <option value="">-- Pilih Folder Peserta di Google Drive --</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Rentang Tanggal Tepat &amp; Format Poin</label>
+            <div class="summary-date-and-bullet">
+              <input type="date" id="summary-start-date" class="form-input" onchange="handleManualSummaryDateChange()" title="Tanggal mulai" />
+              <span class="summary-date-sep">s.d.</span>
+              <input type="date" id="summary-end-date" class="form-input" onchange="handleManualSummaryDateChange()" title="Tanggal selesai" />
+              <select id="summary-bullet-style" class="form-select summary-bullet-select" onchange="applyBulletStyleChange()" title="Simbol daftar poin">
+                <option value="-">Poin (-)</option>
+                <option value="*">Poin (*)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Sumber Data Kegiatan (Drive + Arsip Web + Upload Lokal / Paste) -->
+      <div class="card summary-sources-card">
+        <div class="card-header">
+          <div class="card-icon blue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </div>
+          <div>
+            <h2 class="card-title">Sumber Data Logbook (Periode Terpilih)</h2>
+            <p class="card-desc">Website menggabungkan file PDF/Word dari folder Google Drive, arsip harian otomatis di browser, dan file lokal yang Anda unggah.</p>
+          </div>
+        </div>
+
+        <div class="summary-source-pills">
+          <div class="summary-source-box">
+            <div class="summary-source-label">Google Drive Folder</div>
+            <div class="summary-source-count" id="summary-drive-count">0 berkas periode ini</div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-fetch-drive-summary" onclick="fetchDriveFilesForSummary()">
+              Ambil &amp; Baca dari Drive
+            </button>
+          </div>
+
+          <div class="summary-source-box">
+            <div class="summary-source-label">Arsip Harian Website</div>
+            <div class="summary-source-count" id="summary-archive-count">0 hari terekam</div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="loadWebArchiveIntoSummary(true)">
+              Muat Arsip Web
+            </button>
+          </div>
+
+          <div class="summary-source-box summary-drop-box" id="summary-local-dropzone" role="button" tabindex="0" onclick="triggerSummaryLocalFilePicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();triggerSummaryLocalFilePicker();}">
+            <input type="file" id="summary-local-file-input" multiple accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" style="display:none" onchange="handleSummaryLocalFileSelect(event)" />
+            <div class="summary-source-label">Upload / Drop PDF &amp; Word Lokal</div>
+            <div class="summary-source-count" id="summary-local-count">Klik atau seret banyak file PDF/DOCX</div>
+            <span class="summary-drop-cta">+ Pilih File dari Laptop</span>
+          </div>
+        </div>
+
+        <div class="summary-drive-notice" id="summary-drive-notice" style="display: none;"></div>
+
+        <div class="form-group" style="margin-top: 14px;">
+          <div class="summary-raw-header">
+            <label class="form-label" for="summary-raw-activities">Daftar Aktivitas Harian Terkumpul (Dapat Ditambah / Diedit Manual)</label>
+            <button type="button" class="btn-text-clear" onclick="clearSummaryRawActivities()">Bersihkan Daftar</button>
+          </div>
+          <textarea id="summary-raw-activities" class="form-textarea summary-raw-textarea" rows="6" placeholder="Klik 'Ambil &amp; Baca dari Drive', seret file PDF/Word dari laptop, atau tempel daftar kegiatan harian Anda dari tanggal 21 sampai 20 di sini..."></textarea>
+        </div>
+
+        <div class="summary-generate-row">
+          <button type="button" class="btn btn-primary" id="btn-generate-summary-main" onclick="generateMonthlySummaryAI()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/></svg>
+            <span>Rangkum Pekerjaan 1 Bulan dengan AI</span>
+          </button>
+          <span class="summary-generate-hint" id="summary-ai-status-hint">AI otomatis memisahkan pekerjaan sesuai peran utama dan Kolaborasi Lintas Bidang.</span>
+        </div>
+      </div>
+
+      <!-- Card 3: Hasil Editor & Live Preview Dokumen Resmi -->
+      <div class="summary-workspace-grid">
+        <!-- Left: Structured Editor + Copy & Export Actions -->
+        <div class="card summary-editor-card">
+          <div class="card-header">
+            <div class="card-icon green">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+            </div>
+            <div>
+              <h2 class="card-title">Editor Hasil Summary Bulanan</h2>
+              <p class="card-desc">Sunting teks sesuai kebutuhan sebelum disalin atau diexport ke PDF &amp; Word resmi.</p>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="summary-main-items">Pekerjaan Bidang Utama (<span id="summary-main-heading-echo">Bidang Utama</span>)</label>
+            <textarea id="summary-main-items" class="form-textarea summary-result-textarea" rows="6" placeholder="- Menyelesaikan tugas utama sesuai bidang..." oninput="renderMonthlySummaryPreview()"></textarea>
+          </div>
+
+          <div class="form-group" style="margin-top: 14px;">
+            <label class="form-label" for="summary-collab-items">Kolaborasi Lintas Bidang</label>
+            <textarea id="summary-collab-items" class="form-textarea summary-result-textarea" rows="5" placeholder="- Membantu tim lain dalam kegiatan kolaboratif..." oninput="renderMonthlySummaryPreview()"></textarea>
+          </div>
+
+          <div class="summary-export-actions">
+            <button type="button" class="btn btn-secondary" onclick="copyMonthlySummaryText()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Salin Teks</span>
+            </button>
+            <button type="button" class="btn btn-pdf" id="btn-summary-pdf" onclick="exportMonthlySummaryPDF()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>Export PDF</span>
+            </button>
+            <button type="button" class="btn btn-word" id="btn-summary-word" onclick="exportMonthlySummaryWord()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>Export Word (.docx)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: Official A4 Preview -->
+        <div class="card summary-preview-card">
+          <div class="card-header">
+            <div class="card-icon purple">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </div>
+            <div>
+              <h2 class="card-title">Pratinjau Dokumen Resmi</h2>
+              <p class="card-desc">Tampilan akhir saat diekspor ke PDF dan Word (.docx).</p>
+            </div>
+          </div>
+
+          <div class="summary-preview-scroll">
+            <div class="doc-paper summary-doc-paper" id="summary-preview-doc"></div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- Loading Overlay Saat Memproses Dokumen / Simpan -->
@@ -1121,6 +1329,24 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         links: filteredLinks
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // ACTION 8: AMBIL ISI BERKAS (BASE64) UNTUK EKSTRAKSI SUMMARY BULANAN
+    if (data.action === "getFileContent") {
+      var targetFileId = (data.fileId || "").trim();
+      if (!targetFileId) throw new Error("fileId tidak boleh kosong");
+      var targetFile = DriveApp.getFileById(targetFileId);
+      var fBlob = targetFile.getBlob();
+      if (targetFile.getSize() > 15 * 1024 * 1024) {
+        throw new Error("Ukuran file melebihi batas 15 MB");
+      }
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        fileId: targetFileId,
+        fileName: targetFile.getName(),
+        mimeType: fBlob.getContentType(),
+        base64: Utilities.base64Encode(fBlob.getBytes())
       })).setMimeType(ContentService.MimeType.JSON);
     }
 

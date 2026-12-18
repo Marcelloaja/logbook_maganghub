@@ -70,6 +70,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initAutoSortWaktu();
   initPushNotifications();
   initDriveLinks();
+  initMonthlySummary();
   startDailyResetWatcher();
   handleUrlParams();
   checkFirstTimeTour();
@@ -85,7 +86,7 @@ function handleUrlParams() {
     const modal = params.get('modal');
     const tour = params.get('tour');
 
-    if (tab && ['form', 'preview', 'storage', 'drivelinks', 'stickerphoto'].includes(tab)) {
+    if (tab && ['form', 'preview', 'storage', 'drivelinks', 'summary', 'stickerphoto'].includes(tab)) {
       switchTab(tab);
     }
     if (modal === 'monev') {
@@ -377,6 +378,8 @@ function switchTab(name, e) {
   } else if (name === 'drivelinks') {
     renderDriveLinks();
     syncDriveLinksWithCloud(true);
+  } else if (name === 'summary') {
+    refreshMonthlySummaryTab();
   } else if (name === 'stickerphoto') {
     renderStickerPhotoUI();
     syncStickerPhotoWithCloud(true);
@@ -1784,6 +1787,7 @@ function autoSaveDraft() {
     };
     try {
       localStorage.setItem('maganghub_logbook_draft_v2', JSON.stringify(payload));
+      recordDailyLogbookToArchive(payload);
       const status = document.getElementById('sidebar-draft-status');
       if (status) {
         status.innerHTML = '<span class="draft-indicator"></span> Draft otomatis tersimpan';
@@ -1817,6 +1821,8 @@ function loadSavedDraft() {
     const expired = isDraftExpired(data);
 
     if (expired) {
+      // Rekam kegiatan hari sebelumnya ke arsip bulanan sebelum di-reset
+      recordDailyLogbookToArchive(data);
       // Lewat pukul 23.59 (Hari baru):
       // Yang di-reset HANYA Rincian Kegiatan & Foto Dokumentasi serta catatan harian.
       // Data Peserta, Waktu/Tanggal Realtime, dan Tanda Tangan Digital TETAP DIPERTAHANKAN (TIDAK DI-RESET).
@@ -1933,6 +1939,14 @@ function startDailyResetWatcher() {
 }
 
 function clearDailyActivitiesAuto() {
+  // Simpan dulu kegiatan hari yang berakhir ke arsip bulanan sebelum dikosongkan
+  recordDailyLogbookToArchive({
+    saveDate: lastCheckedDate || getTodayDateString(),
+    nama: document.getElementById('nama')?.value || '',
+    unit: document.getElementById('unit')?.value || '',
+    mentor: document.getElementById('mentor')?.value || '',
+    kegiatanList: kegiatanDataStore
+  });
   // Hanya reset Rincian Kegiatan & Foto Dokumentasi serta catatan harian
   const list = document.getElementById('kegiatan-list');
   if (list) list.innerHTML = '';
@@ -2088,6 +2102,46 @@ function renderPreview() {
   container.innerHTML = buildDocHTML(data);
 }
 
+function renderOfficialKopHTML() {
+  const headerSrc = headerDataUrl || window.HEADER_BASE64 || 'assets/header.png';
+  return `
+    <!-- KOP SURAT RESMI KEMENDIKDASMEN -->
+    <div class="doc-kop">
+      <img src="${headerSrc}" alt="Kop Surat Balai Bahasa Provinsi Jawa Timur" class="doc-kop-banner" />
+    </div>
+    <div class="doc-kop-divider"></div>
+  `;
+}
+
+function renderOfficialSignFooterHTML(data) {
+  const ttdPesertaHtml = data.sigPeserta
+    ? `<img src="${data.sigPeserta}" alt="TTD Peserta" />`
+    : `<div style="height: 40px;"></div>`;
+  const ttdMentorHtml = data.sigMentor
+    ? `<img src="${data.sigMentor}" alt="TTD Mentor" />`
+    : `<div style="height: 40px;"></div>`;
+
+  return `
+    <div class="doc-footer-sign">
+      <div class="sign-col">
+        <div class="sign-role">Peserta Magang,</div>
+        <div class="sign-img-wrapper">${ttdPesertaHtml}</div>
+        <div class="sign-line"></div>
+        <div class="sign-name">${escapeHtml(data.nama)}</div>
+        <div class="sign-id">Peserta Magang</div>
+      </div>
+
+      <div class="sign-col">
+        <div class="sign-role">Surabaya, ${formatTanggalIndo(data.tanggal)}<br/>Mengetahui, Mentor</div>
+        <div class="sign-img-wrapper">${ttdMentorHtml}</div>
+        <div class="sign-line"></div>
+        <div class="sign-name">${escapeHtml(data.mentor)}</div>
+        <div class="sign-id">Mentor Pembimbing</div>
+      </div>
+    </div>
+  `;
+}
+
 function buildDocHTML(data) {
   const logoSrc = logoDataUrl || window.LOGO_BASE64 || 'assets/logo.png';
   const headerSrc = headerDataUrl || window.HEADER_BASE64 || 'assets/header.png';
@@ -2156,11 +2210,7 @@ function buildDocHTML(data) {
     : `<div style="height: 40px;"></div>`;
 
   return `
-    <!-- KOP SURAT RESMI KEMENDIKDASMEN -->
-    <div class="doc-kop">
-      <img src="${headerSrc}" alt="Kop Surat Balai Bahasa Provinsi Jawa Timur" class="doc-kop-banner" id="preview-kop-banner" />
-    </div>
-    <div class="doc-kop-divider"></div>
+    ${renderOfficialKopHTML()}
 
     <!-- JUDUL LOGBOOK -->
     <div class="doc-title-bar">
@@ -2215,68 +2265,34 @@ function buildDocHTML(data) {
       ${catatanHtml}
 
       <!-- TANDA TANGAN / PENGESAHAN -->
-      <div class="doc-footer-sign">
-        <div class="sign-col">
-          <div class="sign-role">Peserta Magang,</div>
-          <div class="sign-img-wrapper">${ttdPesertaHtml}</div>
-          <div class="sign-line"></div>
-          <div class="sign-name">${escapeHtml(data.nama)}</div>
-          <div class="sign-id">Peserta Magang</div>
-        </div>
-
-        <div class="sign-col">
-          <div class="sign-role">Surabaya, ${formatTanggalIndo(data.tanggal)}<br/>Mengetahui, Mentor</div>
-          <div class="sign-img-wrapper">${ttdMentorHtml}</div>
-          <div class="sign-line"></div>
-          <div class="sign-name">${escapeHtml(data.mentor)}</div>
-          <div class="sign-id">Mentor Pembimbing</div>
-        </div>
-      </div>
+      ${renderOfficialSignFooterHTML(data)}
     </div>
   `;
 }
 
-// ============================================================
-// UNIFIED PDF GENERATOR (ZERO SCROLL OFFSET & SAFE PAGE BREAKS)
-// ============================================================
-async function generatePDFBlob(data) {
+async function renderHtmlElementToPDFBlob(tabContainer, el, fileName) {
   if (typeof html2pdf !== 'function') {
     throw new Error('Library html2pdf belum siap. Pastikan terhubung ke internet dan refresh browser.');
   }
-
-  // 1. Render data into the actual preview DOM element
-  renderPreview();
-
-  const tabPreview = document.getElementById('tab-preview');
-  const el = document.getElementById('preview-doc');
-  if (!el || !tabPreview) {
+  if (!el || !tabContainer) {
     throw new Error('Elemen dokumen tidak ditemukan.');
   }
 
-  const cleanNama = (data.nama || 'Peserta').replace(/[^a-zA-Z0-9]/g, '_');
-  const cleanDate = (data.tanggal || new Date().toISOString().split('T')[0]);
-  const fileName = `Logbook_${cleanNama}_${cleanDate}.pdf`;
-
-  // 2. Check if tab-preview is hidden (e.g. user is on Storage tab or Form tab)
-  const wasHidden = window.getComputedStyle(tabPreview).display === 'none';
+  const wasHidden = window.getComputedStyle(tabContainer).display === 'none';
   const prevScrollY = window.scrollY;
 
-  // 3. If hidden, temporarily display tab-preview so html2canvas has real dimensions and styles
   if (wasHidden) {
-    tabPreview.style.display = 'block';
-    tabPreview.style.position = 'fixed';
-    tabPreview.style.top = '0';
-    tabPreview.style.left = '0';
-    tabPreview.style.width = '100%';
-    tabPreview.style.zIndex = '9999';
-    tabPreview.style.background = '#ffffff';
-    tabPreview.style.pointerEvents = 'none';
+    tabContainer.style.display = 'block';
+    tabContainer.style.position = 'fixed';
+    tabContainer.style.top = '0';
+    tabContainer.style.left = '0';
+    tabContainer.style.width = '100%';
+    tabContainer.style.zIndex = '9999';
+    tabContainer.style.background = '#ffffff';
+    tabContainer.style.pointerEvents = 'none';
   }
 
-  // 4. Ensure scroll is at 0 so html2canvas doesn't create empty space at top
   window.scrollTo(0, 0);
-
-  // Allow reflow and images to finish layout
   await new Promise(r => setTimeout(r, 200));
 
   const opt = {
@@ -2299,19 +2315,31 @@ async function generatePDFBlob(data) {
     const pdfBlob = await html2pdf().set(opt).from(el).outputPdf('blob');
     return { blob: pdfBlob, fileName };
   } finally {
-    // 5. Cleanly restore tab-preview and previous scroll position
     if (wasHidden) {
-      tabPreview.style.display = '';
-      tabPreview.style.position = '';
-      tabPreview.style.top = '';
-      tabPreview.style.left = '';
-      tabPreview.style.width = '';
-      tabPreview.style.zIndex = '';
-      tabPreview.style.background = '';
-      tabPreview.style.pointerEvents = '';
+      tabContainer.style.display = '';
+      tabContainer.style.position = '';
+      tabContainer.style.top = '';
+      tabContainer.style.left = '';
+      tabContainer.style.width = '';
+      tabContainer.style.zIndex = '';
+      tabContainer.style.background = '';
+      tabContainer.style.pointerEvents = '';
     }
     window.scrollTo(0, prevScrollY);
   }
+}
+
+// ============================================================
+// UNIFIED PDF GENERATOR (ZERO SCROLL OFFSET & SAFE PAGE BREAKS)
+// ============================================================
+async function generatePDFBlob(data) {
+  renderPreview();
+  const tabPreview = document.getElementById('tab-preview');
+  const el = document.getElementById('preview-doc');
+  const cleanNama = (data.nama || 'Peserta').replace(/[^a-zA-Z0-9]/g, '_');
+  const cleanDate = (data.tanggal || new Date().toISOString().split('T')[0]);
+  const fileName = `Logbook_${cleanNama}_${cleanDate}.pdf`;
+  return await renderHtmlElementToPDFBlob(tabPreview, el, fileName);
 }
 
 async function exportPDF() {
@@ -2322,6 +2350,7 @@ async function exportPDF() {
 
   try {
     const data = collectData();
+    recordDailyLogbookToArchive(data);
     const { blob, fileName } = await generatePDFBlob(data);
     const success = await downloadBlob(blob, fileName, 'application/pdf');
     if (success !== false) {
@@ -2334,6 +2363,144 @@ async function exportPDF() {
     btn.disabled = false;
     btn.innerHTML = origText;
   }
+}
+
+function buildWordKopParagraphs(docxLib) {
+  const { Paragraph, TextRun, AlignmentType, BorderStyle, ImageRun } = docxLib;
+  const kopParagraphs = [];
+  const headerBuf = headerArrayBuffer || logoArrayBuffer;
+  if (headerBuf) {
+    try {
+      kopParagraphs.push(
+        new Paragraph({
+          children: [
+            new ImageRun({
+              data: headerBuf,
+              transformation: { width: 540, height: 77 },
+              type: 'png'
+            })
+          ],
+          alignment: AlignmentType.CENTER,
+          border: {
+            bottom: {
+              color: '000000',
+              space: 8,
+              style: BorderStyle.DOUBLE,
+              size: 12
+            }
+          },
+          spacing: { after: 180 }
+        })
+      );
+      return kopParagraphs;
+    } catch (e) {
+      console.warn('Word header image skip:', e);
+    }
+  }
+  kopParagraphs.push(
+    new Paragraph({
+      children: [new TextRun({ text: 'KEMENTERIAN PENDIDIKAN DASAR DAN MENENGAH', bold: true, size: 24, color: '0D47A1' })],
+      alignment: AlignmentType.CENTER
+    }),
+    new Paragraph({
+      children: [new TextRun({ text: 'BALAI BAHASA PROVINSI JAWA TIMUR', bold: true, size: 22, color: '1A237E' })],
+      alignment: AlignmentType.CENTER
+    }),
+    new Paragraph({
+      children: [new TextRun({ text: 'Jl. Gebang Putih No.10, Keputih, Kec. Sukolilo, Surabaya, Jawa Timur 60117 | Telp: 0851-8686-5972 | Laman: https://balaibahasajatim.kemendikdasmen.go.id/', size: 18, color: '666666' })],
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 200 }
+    })
+  );
+  return kopParagraphs;
+}
+
+function buildWordInfoRows(docxLib, pairs) {
+  const { TableRow, TableCell, Paragraph, TextRun, WidthType, BorderStyle } = docxLib;
+  const noBorder = {
+    top: { style: BorderStyle.NONE },
+    bottom: { style: BorderStyle.NONE },
+    left: { style: BorderStyle.NONE },
+    right: { style: BorderStyle.NONE }
+  };
+  return pairs.map(([label, val]) => new TableRow({
+    children: [
+      new TableCell({
+        children: [new Paragraph({ children: [new TextRun({ text: label, bold: true, size: 20 })] })],
+        width: { size: 30, type: WidthType.PERCENTAGE },
+        borders: noBorder
+      }),
+      new TableCell({
+        children: [new Paragraph({ children: [new TextRun({ text: ':', size: 20 })] })],
+        width: { size: 3, type: WidthType.PERCENTAGE },
+        borders: noBorder
+      }),
+      new TableCell({
+        children: [new Paragraph({ children: [new TextRun({ text: val || '-', size: 20 })] })],
+        width: { size: 67, type: WidthType.PERCENTAGE },
+        borders: noBorder
+      })
+    ]
+  }));
+}
+
+function buildWordSignTable(docxLib, data) {
+  const { Paragraph, Table, TableRow, TableCell, TextRun, AlignmentType, WidthType, BorderStyle, ImageRun } = docxLib;
+  const noBorder = {
+    top: { style: BorderStyle.NONE },
+    bottom: { style: BorderStyle.NONE },
+    left: { style: BorderStyle.NONE },
+    right: { style: BorderStyle.NONE }
+  };
+
+  function makeSigChildren(headerLines, sigUrl, name, roleLabel) {
+    const children = headerLines.map(line =>
+      new Paragraph({ children: [new TextRun({ text: line, size: 20 })], alignment: AlignmentType.CENTER })
+    );
+    let addedImg = false;
+    if (sigUrl) {
+      try {
+        const buf = dataUrlToArrayBuffer(sigUrl);
+        if (buf) {
+          children.push(
+            new Paragraph({
+              children: [new ImageRun({ data: buf, transformation: { width: 140, height: 60 }, type: 'png' })],
+              alignment: AlignmentType.CENTER
+            })
+          );
+          addedImg = true;
+        }
+      } catch {}
+    }
+    if (!addedImg) {
+      children.push(new Paragraph({ spacing: { before: 600 } }));
+    }
+    children.push(
+      new Paragraph({ children: [new TextRun({ text: '( ' + (name || '-') + ' )', bold: true, size: 20 })], alignment: AlignmentType.CENTER }),
+      new Paragraph({ children: [new TextRun({ text: roleLabel, size: 18 })], alignment: AlignmentType.CENTER })
+    );
+    return children;
+  }
+
+  const pesertaChildren = makeSigChildren(['Peserta Magang,'], data.sigPeserta, data.nama, 'Peserta Magang');
+  const mentorChildren = makeSigChildren(
+    [`Surabaya, ${formatTanggalIndo(data.tanggal)}`, 'Mengetahui, Mentor'],
+    data.sigMentor,
+    data.mentor,
+    'Mentor Pembimbing'
+  );
+
+  return new Table({
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({ children: pesertaChildren, width: { size: 50, type: WidthType.PERCENTAGE }, borders: noBorder }),
+          new TableCell({ children: mentorChildren, width: { size: 50, type: WidthType.PERCENTAGE }, borders: noBorder })
+        ]
+      })
+    ],
+    width: { size: 100, type: WidthType.PERCENTAGE }
+  });
 }
 
 // ============================================================
@@ -2397,77 +2564,14 @@ async function generateWordBlob(data) {
     ]
   }));
 
-  const infoRows = [
+  const infoRows = buildWordInfoRows(docxLib, [
     ['Nama Peserta Magang', data.nama],
     ['Unit Kerja / Divisi', data.unit],
     ['Hari / Tanggal', `${data.hari}, ${formatTanggalIndo(data.tanggal)}`],
     ['Nama Mentor', data.mentor]
-  ].map(([label, val]) => new TableRow({
-    children: [
-      new TableCell({
-        children: [new Paragraph({ children: [new TextRun({ text: label, bold: true, size: 20 })] })],
-        width: { size: 30, type: WidthType.PERCENTAGE },
-        borders: { top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE } }
-      }),
-      new TableCell({
-        children: [new Paragraph({ children: [new TextRun({ text: ':', size: 20 })] })],
-        width: { size: 3, type: WidthType.PERCENTAGE },
-        borders: { top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE } }
-      }),
-      new TableCell({
-        children: [new Paragraph({ children: [new TextRun({ text: val, size: 20 })] })],
-        width: { size: 67, type: WidthType.PERCENTAGE },
-        borders: { top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE } }
-      })
-    ]
-  }));
+  ]);
 
-  // Embed Official Header Image in Word Header
-  const kopParagraphs = [];
-  const headerBuf = headerArrayBuffer || logoArrayBuffer;
-  if (headerBuf) {
-    try {
-      kopParagraphs.push(
-        new Paragraph({
-          children: [
-            new ImageRun({
-              data: headerBuf,
-              transformation: { width: 540, height: 77 },
-              type: 'png'
-            })
-          ],
-          alignment: AlignmentType.CENTER,
-          border: {
-            bottom: {
-              color: '000000',
-              space: 8,
-              style: BorderStyle.DOUBLE,
-              size: 12
-            }
-          },
-          spacing: { after: 180 }
-        })
-      );
-    } catch (e) {
-      console.warn('Word header image skip:', e);
-    }
-  } else {
-    kopParagraphs.push(
-      new Paragraph({
-        children: [new TextRun({ text: 'KEMENTERIAN PENDIDIKAN DASAR DAN MENENGAH', bold: true, size: 24, color: '0D47A1' })],
-        alignment: AlignmentType.CENTER
-      }),
-      new Paragraph({
-        children: [new TextRun({ text: 'BALAI BAHASA PROVINSI JAWA TIMUR', bold: true, size: 22, color: '1A237E' })],
-        alignment: AlignmentType.CENTER
-      }),
-      new Paragraph({
-        children: [new TextRun({ text: 'Jl. Gebang Putih No.10, Keputih, Kec. Sukolilo, Surabaya, Jawa Timur 60117 | Telp: 0851-8686-5972 | Laman: https://balaibahasajatim.kemendikdasmen.go.id/', size: 18, color: '666666' })],
-        alignment: AlignmentType.CENTER,
-        spacing: { after: 200 }
-      })
-    );
-  }
+  const kopParagraphs = buildWordKopParagraphs(docxLib);
 
   // Per-Activity Photos
   const fotoParagraphs = [];
@@ -2539,80 +2643,7 @@ async function generateWordBlob(data) {
   }
 
   // Tanda Tangan in Word
-  const pesertaChildren = [
-    new Paragraph({ children: [new TextRun({ text: 'Peserta Magang,', size: 20 })], alignment: AlignmentType.CENTER })
-  ];
-  if (data.sigPeserta) {
-    try {
-      const buf = dataUrlToArrayBuffer(data.sigPeserta);
-      if (buf) {
-        pesertaChildren.push(
-          new Paragraph({
-            children: [new ImageRun({ data: buf, transformation: { width: 140, height: 60 }, type: 'png' })],
-            alignment: AlignmentType.CENTER
-          })
-        );
-      } else {
-        pesertaChildren.push(new Paragraph({ spacing: { before: 600 } }));
-      }
-    } catch {
-      pesertaChildren.push(new Paragraph({ spacing: { before: 600 } }));
-    }
-  } else {
-    pesertaChildren.push(new Paragraph({ spacing: { before: 600 } }));
-  }
-  pesertaChildren.push(
-    new Paragraph({ children: [new TextRun({ text: '( ' + data.nama + ' )', bold: true, size: 20 })], alignment: AlignmentType.CENTER }),
-    new Paragraph({ children: [new TextRun({ text: 'Peserta Magang', size: 18 })], alignment: AlignmentType.CENTER })
-  );
-
-  const mentorChildren = [
-    new Paragraph({ children: [new TextRun({ text: `Surabaya, ${formatTanggalIndo(data.tanggal)}`, size: 20 })], alignment: AlignmentType.CENTER }),
-    new Paragraph({ children: [new TextRun({ text: 'Mengetahui, Mentor', size: 20 })], alignment: AlignmentType.CENTER })
-  ];
-  if (data.sigMentor) {
-    try {
-      const buf = dataUrlToArrayBuffer(data.sigMentor);
-      if (buf) {
-        mentorChildren.push(
-          new Paragraph({
-            children: [new ImageRun({ data: buf, transformation: { width: 140, height: 60 }, type: 'png' })],
-            alignment: AlignmentType.CENTER
-          })
-        );
-      } else {
-        mentorChildren.push(new Paragraph({ spacing: { before: 600 } }));
-      }
-    } catch {
-      mentorChildren.push(new Paragraph({ spacing: { before: 600 } }));
-    }
-  } else {
-    mentorChildren.push(new Paragraph({ spacing: { before: 600 } }));
-  }
-  mentorChildren.push(
-    new Paragraph({ children: [new TextRun({ text: '( ' + data.mentor + ' )', bold: true, size: 20 })], alignment: AlignmentType.CENTER }),
-    new Paragraph({ children: [new TextRun({ text: 'Mentor Pembimbing', size: 18 })], alignment: AlignmentType.CENTER })
-  );
-
-  const signTable = new Table({
-    rows: [
-      new TableRow({
-        children: [
-          new TableCell({
-            children: pesertaChildren,
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            borders: { top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE } }
-          }),
-          new TableCell({
-            children: mentorChildren,
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            borders: { top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE } }
-          })
-        ]
-      })
-    ],
-    width: { size: 100, type: WidthType.PERCENTAGE }
-  });
+  const signTable = buildWordSignTable(docxLib, data);
 
   const doc = new Document({
     creator: 'MagangHub Kemendikdasmen',
@@ -2660,6 +2691,7 @@ async function exportWord() {
 
   try {
     const data = collectData();
+    recordDailyLogbookToArchive(data);
     const cleanNama = data.nama.replace(/[^a-zA-Z0-9]/g, '_');
     const fileName = `Logbook_${cleanNama}_${data.tanggal || 'tanggal'}.docx`;
 
@@ -2714,7 +2746,7 @@ function getGasWebhookUrl() {
 
 let cloudSyncInterval = null;
 let lastCloudSyncTime = 0;
-const CLOUD_SYNC_INTERVAL_MS = 15000; // Sinkronisasi otomatis realtime tiap 15 detik
+const CLOUD_SYNC_INTERVAL_MS = 30000; // Sinkronisasi otomatis tiap 30 detik saat tab aktif
 
 function initStorageHub() {
   loadSavedDriveConfigs();
@@ -2723,13 +2755,14 @@ function initStorageHub() {
   initFolderFileDropzone();
   // Sinkronisasi pertama saat halaman dimuat
   syncStorageWithCloud(true);
-  // Mulai auto-sync periodik setiap 30 detik
+  // Mulai auto-sync periodik hanya saat tab aktif
   startCloudAutoSync();
 }
 
 function startCloudAutoSync() {
   if (cloudSyncInterval) clearInterval(cloudSyncInterval);
   cloudSyncInterval = setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
     const url = getGasWebhookUrl();
     if (url) {
       syncStorageWithCloud(true);
@@ -3027,6 +3060,9 @@ async function syncStorageWithCloud(silent = true) {
           renderFolderFiles(currentActiveFolderId);
         }
       }
+
+      if (typeof populateSummaryFolderOptions === 'function') populateSummaryFolderOptions();
+      if (typeof updateSummarySourceCounts === 'function') updateSummarySourceCounts();
 
       updateSyncStatusUI('ok');
       if (!silent) showToast('✅ Data folder dan berkas berhasil disinkronkan dari Google Drive!');
@@ -3782,6 +3818,7 @@ async function saveActiveLogbookToCurrentFolder() {
   }
 
   const data = collectData();
+  recordDailyLogbookToArchive(data);
 
   if (!data.nama.trim() || data.nama === 'Peserta Magang') {
     if (!document.getElementById('nama')?.value.trim()) {
@@ -6806,12 +6843,19 @@ async function importDriveLinksFromInput() {
 // ============================================================
 // LIVE APP VERSION WATCHER (AUTO-RELOAD ON NEW CODE DEPLOY)
 // ============================================================
-const CURRENT_APP_BUILD = 1797008340006;
-const VERSION_CHECK_INTERVAL_MS = 15000;
+const CURRENT_APP_BUILD = 1797559500000;
+const VERSION_CHECK_INTERVAL_MS = 120000; // Cek pembaruan setiap 2 menit saat tab aktif
+let lastVersionCheckTime = 0;
+let lastVisibilitySyncTime = 0;
 
-async function checkForAppUpdates() {
+async function checkForAppUpdates(force = false) {
+  if (document.visibilityState === 'hidden') return;
+  const now = Date.now();
+  if (!force && (now - lastVersionCheckTime) < 15000) return;
+  lastVersionCheckTime = now;
+
   try {
-    const res = await fetch('version.json?_t=' + Date.now(), {
+    const res = await fetch('version.json?_t=' + now, {
       cache: 'no-store',
       headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
     });
@@ -6849,29 +6893,1220 @@ function triggerAutoReloadForNewVersion(serverVer) {
 }
 
 function startVersionWatcher() {
-  setInterval(checkForAppUpdates, VERSION_CHECK_INTERVAL_MS);
-  setTimeout(checkForAppUpdates, 3000);
+  setInterval(() => checkForAppUpdates(false), VERSION_CHECK_INTERVAL_MS);
+  setTimeout(() => checkForAppUpdates(true), 3000);
+}
+
+function handleTabResumeSync() {
+  if (document.visibilityState === 'hidden') return;
+  const now = Date.now();
+  if ((now - lastVisibilitySyncTime) < 15000) return;
+  lastVisibilitySyncTime = now;
+
+  checkForAppUpdates(false);
+  const url = getGasWebhookUrl();
+  if (url) {
+    syncStorageWithCloud(true);
+    syncDriveLinksWithCloud(true);
+  }
 }
 
 function initVisibilityWatcher() {
-  // Setiap kali tab kembali aktif atau dibuka, langsung cek pembaruan data & versi
+  // Setiap kali tab kembali aktif atau dibuka, cek pembaruan data & versi (dibatasi cooldown agar hemat bandwidth)
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      checkForAppUpdates();
-      const url = getGasWebhookUrl();
-      if (url) {
-        syncStorageWithCloud(true);
-        syncDriveLinksWithCloud(true);
+      handleTabResumeSync();
+    }
+  });
+
+  window.addEventListener('focus', handleTabResumeSync);
+}
+
+
+// ============================================================
+// SUMMARY PEKERJAAN BULANAN (SIKLUS OTOMATIS TANGGAL 21 - 20)
+// ============================================================
+const DAILY_ARCHIVE_STORAGE_KEY = 'maganghub_daily_archive_v1';
+const SUMMARY_STATE_STORAGE_KEY = 'maganghub_monthly_summary_v1';
+const MAX_ARCHIVE_DAYS = 180;
+
+let summaryPeriodOffset = 0; // 0 = siklus aktif saat ini (tgl 21 - 20)
+let summaryLocalSourceTexts = []; // Array of { fileName, date, text }
+let summaryDriveSourceTexts = []; // Array of { fileId, fileName, date, text }
+
+function toIsoDateLocal(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Menghitung rentang siklus bulanan tanggal 21 - 20 berdasarkan tanggal hari ini + offset bulan.
+ */
+function computeMonthlyPeriod(offset = 0, referenceDate = new Date()) {
+  const day = referenceDate.getDate();
+  const baseMonthIndex = referenceDate.getMonth() + (day >= 21 ? 0 : -1) + offset;
+  const startDate = new Date(referenceDate.getFullYear(), baseMonthIndex, 21);
+  const endDate = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 20);
+  return {
+    startStr: toIsoDateLocal(startDate),
+    endStr: toIsoDateLocal(endDate),
+    label: `${formatTanggalIndo(toIsoDateLocal(startDate))} – ${formatTanggalIndo(toIsoDateLocal(endDate))}`
+  };
+}
+
+function recordDailyLogbookToArchive(rawData) {
+  if (!rawData) return;
+  const dateStr = (rawData.saveDate || rawData.tanggal || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+
+  const list = Array.isArray(rawData.kegiatanList)
+    ? rawData.kegiatanList
+    : (Array.isArray(rawData.kegiatan) ? rawData.kegiatan : []);
+
+  const cleanActivities = list
+    .map(k => ({
+      waktu: (k.waktu || formatWaktuKegiatan(k) || '').trim(),
+      nama: (k.nama || '').trim(),
+      deskripsi: (k.deskripsi || '').trim()
+    }))
+    .filter(k => (k.nama && k.nama !== '-') || (k.deskripsi && k.deskripsi !== '-'));
+
+  if (cleanActivities.length === 0) return;
+
+  try {
+    const rawArchive = localStorage.getItem(DAILY_ARCHIVE_STORAGE_KEY);
+    const archive = rawArchive ? JSON.parse(rawArchive) : {};
+    archive[dateStr] = {
+      date: dateStr,
+      nama: (rawData.nama || '').trim(),
+      unit: (rawData.unit || '').trim(),
+      mentor: (rawData.mentor || '').trim(),
+      kegiatan: cleanActivities,
+      updatedAt: Date.now()
+    };
+
+    const sortedKeys = Object.keys(archive).sort();
+    if (sortedKeys.length > MAX_ARCHIVE_DAYS) {
+      const toDelete = sortedKeys.slice(0, sortedKeys.length - MAX_ARCHIVE_DAYS);
+      toDelete.forEach(k => delete archive[k]);
+    }
+    localStorage.setItem(DAILY_ARCHIVE_STORAGE_KEY, JSON.stringify(archive));
+  } catch (e) {
+    console.warn('Gagal mencatat arsip logbook harian:', e);
+  }
+}
+
+function loadDailyArchiveRange(startStr, endStr) {
+  const entries = [];
+  try {
+    const rawArchive = localStorage.getItem(DAILY_ARCHIVE_STORAGE_KEY);
+    const archive = rawArchive ? JSON.parse(rawArchive) : {};
+    Object.keys(archive).sort().forEach(dateKey => {
+      if (dateKey >= startStr && dateKey <= endStr && archive[dateKey]) {
+        entries.push(archive[dateKey]);
+      }
+    });
+  } catch {}
+
+  // Sertakan juga data form aktif saat ini bila masuk rentang tanggal & belum ada di archive
+  const currentTanggal = (document.getElementById('tanggal')?.value || '').trim();
+  if (currentTanggal && currentTanggal >= startStr && currentTanggal <= endStr) {
+    const activeData = collectData();
+    const validAkt = (activeData.kegiatan || []).filter(k => (k.nama && k.nama !== '-') || (k.deskripsi && k.deskripsi !== '-'));
+    if (validAkt.length > 0) {
+      const idx = entries.findIndex(e => e.date === currentTanggal);
+      const currentEntry = {
+        date: currentTanggal,
+        nama: activeData.nama,
+        unit: activeData.unit,
+        kegiatan: validAkt
+      };
+      if (idx >= 0) entries[idx] = currentEntry;
+      else entries.push(currentEntry);
+    }
+  }
+
+  entries.sort((a, b) => a.date.localeCompare(b.date));
+  return entries;
+}
+
+const INDO_MONTH_MAP = {
+  januari: 1, jan: 1,
+  februari: 2, feb: 2, peb: 2,
+  maret: 3, mar: 3,
+  april: 4, apr: 4,
+  mei: 5, may: 5,
+  juni: 6, jun: 6,
+  juli: 7, jul: 7,
+  agustus: 8, agu: 8, agt: 8, aug: 8,
+  september: 9, sep: 9, sept: 9,
+  oktober: 10, okt: 10, oct: 10,
+  november: 11, nov: 11, nop: 11,
+  desember: 12, des: 12, dec: 12
+};
+
+function extractDateFromStorageFile(file) {
+  const name = (file?.fileName || file?.name || '').trim();
+
+  // 1. YYYY-MM-DD or YYYY_MM_DD
+  const isoMatch = name.match(/(\d{4})[-_.](\d{1,2})[-_.](\d{1,2})/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10);
+    const d = parseInt(isoMatch[3], 10);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // 2. DD Bulan YYYY (e.g. "27 Oktober 2026" atau "21_Nov_2026")
+  const indoMatch = name.match(/(\d{1,2})[\s_-]+([a-zA-Z]+)[\s_-]+(\d{4})/);
+  if (indoMatch) {
+    const d = parseInt(indoMatch[1], 10);
+    const m = INDO_MONTH_MAP[indoMatch[2].toLowerCase()];
+    const y = parseInt(indoMatch[3], 10);
+    if (m && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // 3. Fallback uploadDate (YYYY-MM-DD ...)
+  const up = (file?.uploadDate || file?.date || '').trim();
+  const upMatch = up.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (upMatch) return `${upMatch[1]}-${upMatch[2]}-${upMatch[3]}`;
+
+  return '';
+}
+
+function getSummaryPeriodDates() {
+  const startEl = document.getElementById('summary-start-date');
+  const endEl = document.getElementById('summary-end-date');
+  const fallback = computeMonthlyPeriod(summaryPeriodOffset);
+  return {
+    startStr: (startEl && startEl.value) ? startEl.value : fallback.startStr,
+    endStr: (endEl && endEl.value) ? endEl.value : fallback.endStr
+  };
+}
+
+function updateSummaryPeriodUI() {
+  const period = computeMonthlyPeriod(summaryPeriodOffset);
+  const startEl = document.getElementById('summary-start-date');
+  const endEl = document.getElementById('summary-end-date');
+  const labelEl = document.getElementById('summary-period-label');
+  const badgeEl = document.getElementById('summary-cycle-badge');
+
+  if (startEl) startEl.value = period.startStr;
+  if (endEl) endEl.value = period.endStr;
+  if (labelEl) labelEl.textContent = period.label;
+  if (badgeEl) {
+    badgeEl.textContent = summaryPeriodOffset === 0
+      ? 'Siklus Aktif 21 – 20'
+      : `Siklus 21 – 20 (${summaryPeriodOffset < 0 ? Math.abs(summaryPeriodOffset) + ' bulan lalu' : '+' + summaryPeriodOffset + ' bulan'})`;
+  }
+
+  updateSummarySourceCounts();
+  renderMonthlySummaryPreview();
+}
+
+function shiftSummaryPeriod(delta) {
+  summaryPeriodOffset += delta;
+  summaryDriveSourceTexts = [];
+  updateSummaryPeriodUI();
+  loadWebArchiveIntoSummary(false);
+}
+
+function resetSummaryPeriodToCurrent() {
+  summaryPeriodOffset = 0;
+  summaryDriveSourceTexts = [];
+  updateSummaryPeriodUI();
+  loadWebArchiveIntoSummary(false);
+}
+
+function handleManualSummaryDateChange() {
+  const { startStr, endStr } = getSummaryPeriodDates();
+  const labelEl = document.getElementById('summary-period-label');
+  const badgeEl = document.getElementById('summary-cycle-badge');
+  if (labelEl && startStr && endStr) {
+    labelEl.textContent = `${formatTanggalIndo(startStr)} – ${formatTanggalIndo(endStr)}`;
+  }
+  if (badgeEl) badgeEl.textContent = 'Rentang Tanggal Kustom';
+  updateSummarySourceCounts();
+  renderMonthlySummaryPreview();
+}
+
+function populateSummaryFolderOptions() {
+  const select = document.getElementById('summary-folder-select');
+  if (!select) return;
+  const prevVal = select.value;
+
+  const sortedFolders = [...(storageFolders || [])]
+    .filter(f => f && f.name && f.name.toLowerCase().trim() !== 'umum')
+    .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }));
+
+  select.innerHTML = '<option value="">-- Pilih Folder Peserta di Google Drive --</option>' +
+    sortedFolders.map(f => `<option value="${escapeAttr(f.id)}">${escapeHtml(f.name)}</option>`).join('');
+
+  if (prevVal && sortedFolders.some(f => f.id === prevVal)) {
+    select.value = prevVal;
+    return;
+  }
+
+  const formName = (document.getElementById('nama')?.value || '').trim().toLowerCase();
+  if (formName) {
+    const match = sortedFolders.find(f => f.name.toLowerCase().includes(formName));
+    if (match) select.value = match.id;
+  }
+}
+
+function handleSummaryFolderChange() {
+  const select = document.getElementById('summary-folder-select');
+  const folder = storageFolders.find(f => f.id === select?.value);
+  if (folder && folder.name) {
+    const parts = folder.name.split(/\s*-\s*/);
+    const namaEl = document.getElementById('summary-nama');
+    const roleEl = document.getElementById('summary-role');
+    if (namaEl && (!namaEl.value.trim() || parts[0])) {
+      namaEl.value = parts[0].trim();
+    }
+    if (roleEl && !roleEl.value.trim() && parts[1]) {
+      roleEl.value = parts.slice(1).join(' - ').trim();
+    }
+  }
+  summaryDriveSourceTexts = [];
+  updateSummarySourceCounts();
+  renderMonthlySummaryPreview();
+}
+
+function setSummaryRolePreset(roleText) {
+  const roleEl = document.getElementById('summary-role');
+  if (roleEl) {
+    roleEl.value = roleText;
+    renderMonthlySummaryPreview();
+    saveSummaryDraftState();
+  }
+}
+
+function getSummaryFilesInPeriod() {
+  const { startStr, endStr } = getSummaryPeriodDates();
+  const folderId = document.getElementById('summary-folder-select')?.value || '';
+  const folderObj = storageFolders.find(f => f.id === folderId);
+  if (!folderObj) return [];
+
+  return (storageFiles || []).filter(file => {
+    const belongsToFolder = file.folderId === folderObj.id ||
+      (file.folderName && file.folderName.toLowerCase().trim() === folderObj.name.toLowerCase().trim());
+    if (!belongsToFolder) return false;
+
+    const fname = (file.fileName || file.name || '').toLowerCase();
+    const isReadableDoc = fname.endsWith('.pdf') || fname.endsWith('.docx') || fname.endsWith('.txt');
+    if (!isReadableDoc) return false;
+
+    const fDate = extractDateFromStorageFile(file);
+    if (!fDate) return false;
+    return fDate >= startStr && fDate <= endStr;
+  });
+}
+
+function updateSummarySourceCounts() {
+  const { startStr, endStr } = getSummaryPeriodDates();
+  const driveFiles = getSummaryFilesInPeriod();
+  const archiveEntries = loadDailyArchiveRange(startStr, endStr);
+
+  const driveCountEl = document.getElementById('summary-drive-count');
+  const archiveCountEl = document.getElementById('summary-archive-count');
+  const localCountEl = document.getElementById('summary-local-count');
+
+  if (driveCountEl) {
+    const folderVal = document.getElementById('summary-folder-select')?.value;
+    driveCountEl.textContent = folderVal
+      ? `${driveFiles.length} berkas PDF/Word pada periode ini`
+      : 'Pilih folder peserta terlebih dahulu';
+  }
+  if (archiveCountEl) {
+    archiveCountEl.textContent = `${archiveEntries.length} hari terekam di browser`;
+  }
+  if (localCountEl) {
+    localCountEl.textContent = summaryLocalSourceTexts.length > 0
+      ? `${summaryLocalSourceTexts.length} file lokal terbaca`
+      : 'Klik atau seret banyak file PDF/DOCX';
+  }
+}
+
+function cleanExtractedLogbookText(rawText) {
+  if (!rawText) return '';
+  const skipPatterns = [
+    /^kementerian pendidikan dasar dan menengah$/i,
+    /^balai bahasa provinsi jawa timur$/i,
+    /^jl\.\s*gebang putih/i,
+    /^telepon:/i,
+    /^logbook harian peserta magang$/i,
+    /^program maganghub/i,
+    /^rincian kegiatan harian$/i,
+    /^dokumentasi foto per rincian kegiatan$/i,
+    /^no\s+waktu kegiatan/i,
+    /^peserta magang,?$/i,
+    /^mengetahui,?\s*mentor$/i,
+    /^mentor pembimbing$/i,
+    /^surabaya,\s+\d{1,2}\s+[a-z]+\s+\d{4}$/i,
+    /^catatan \/ evaluasi$/i,
+    /^kegiatan #\d+/i
+  ];
+
+  const lines = String(rawText)
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map(l => l.replace(/\s+/g, ' ').trim())
+    .filter(l => l.length > 2 && !skipPatterns.some(rx => rx.test(l)));
+
+  return lines.join('\n').trim();
+}
+
+async function extractTextFromArrayBuffer(buffer, fileName) {
+  const lower = (fileName || '').toLowerCase();
+
+  if (lower.endsWith('.txt')) {
+    return new TextDecoder('utf-8').decode(buffer);
+  }
+
+  if (lower.endsWith('.docx')) {
+    if (!window.mammoth || !window.mammoth.extractRawText) {
+      throw new Error('Library pembaca Word (.docx) belum siap. Pastikan koneksi internet aktif.');
+    }
+    const res = await window.mammoth.extractRawText({ arrayBuffer: buffer });
+    return cleanExtractedLogbookText(res.value || '');
+  }
+
+  if (lower.endsWith('.pdf')) {
+    if (!window.pdfjsLib || !window.pdfjsLib.getDocument) {
+      throw new Error('Library pembaca PDF belum siap. Pastikan koneksi internet aktif.');
+    }
+    const loadingTask = window.pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+    const pdf = await loadingTask.promise;
+    const pageTexts = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      const strings = (content.items || []).map(item => item.str || '');
+      pageTexts.push(strings.join(' '));
+    }
+    return cleanExtractedLogbookText(pageTexts.join('\n'));
+  }
+
+  throw new Error('Format file tidak didukung untuk ekstraksi teks: ' + fileName);
+}
+
+function showSummaryDriveNotice(htmlMsg) {
+  const noticeEl = document.getElementById('summary-drive-notice');
+  if (!noticeEl) return;
+  if (!htmlMsg) {
+    noticeEl.style.display = 'none';
+    noticeEl.innerHTML = '';
+    return;
+  }
+  noticeEl.innerHTML = htmlMsg;
+  noticeEl.style.display = 'flex';
+}
+
+function rebuildCombinedRawActivities() {
+  const { startStr, endStr } = getSummaryPeriodDates();
+  const rawEl = document.getElementById('summary-raw-activities');
+  if (!rawEl) return;
+
+  const blocks = [];
+  const seenBlocks = new Set();
+
+  // 1. Sumber dari Google Drive yang sudah diekstrak
+  summaryDriveSourceTexts.forEach(item => {
+    const header = `[Drive ${item.date || '-'} - ${item.fileName}]`;
+    const block = `${header}\n${item.text}`;
+    if (item.text && !seenBlocks.has(block)) {
+      seenBlocks.add(block);
+      blocks.push(block);
+    }
+  });
+
+  // 2. Sumber dari Arsip Harian Web
+  const archiveEntries = loadDailyArchiveRange(startStr, endStr);
+  archiveEntries.forEach(entry => {
+    const lines = (entry.kegiatan || []).map(k => `- ${k.nama || 'Kegiatan'}${k.deskripsi && k.deskripsi !== '-' ? ': ' + k.deskripsi : ''}`);
+    if (lines.length > 0) {
+      const block = `[Logbook Web ${entry.date}]\n${lines.join('\n')}`;
+      if (!seenBlocks.has(block)) {
+        seenBlocks.add(block);
+        blocks.push(block);
       }
     }
   });
 
-  window.addEventListener('focus', () => {
-    checkForAppUpdates();
-    const url = getGasWebhookUrl();
-    if (url) {
-      syncStorageWithCloud(true);
-      syncDriveLinksWithCloud(true);
+  // 3. Sumber dari File Lokal yang di-drop/upload
+  summaryLocalSourceTexts.forEach(item => {
+    const header = `[File Lokal - ${item.fileName}]`;
+    const block = `${header}\n${item.text}`;
+    if (item.text && !seenBlocks.has(block)) {
+      seenBlocks.add(block);
+      blocks.push(block);
     }
   });
+
+  rawEl.value = blocks.join('\n\n');
+}
+
+function loadWebArchiveIntoSummary(notify = true) {
+  updateSummarySourceCounts();
+  rebuildCombinedRawActivities();
+  const { startStr, endStr } = getSummaryPeriodDates();
+  const count = loadDailyArchiveRange(startStr, endStr).length;
+  if (notify) {
+    showToast(count > 0
+      ? `✓ ${count} hari catatan logbook dari arsip website berhasil dimuat.`
+      : 'Belum ada arsip harian web untuk rentang tanggal ini (Anda bisa ambil dari Drive atau drop PDF/Word lokal).');
+  }
+}
+
+async function fetchDriveFilesForSummary() {
+  showSummaryDriveNotice('');
+  const folderId = document.getElementById('summary-folder-select')?.value || '';
+  if (!folderId) {
+    showToast('Pilih Folder Peserta di Google Drive terlebih dahulu!');
+    return;
+  }
+
+  const webhookUrl = getGasWebhookUrl();
+  if (!webhookUrl) {
+    showToast('⚠️ URL Google Apps Script belum diatur.');
+    return;
+  }
+
+  const matchingFiles = getSummaryFilesInPeriod();
+  if (matchingFiles.length === 0) {
+    showToast('Tidak ada berkas PDF/Word pada rentang tanggal 21 – 20 di folder tersebut.');
+    return;
+  }
+
+  const btn = document.getElementById('btn-fetch-drive-summary');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Membaca Drive...';
+  }
+
+  const extracted = [];
+  const emptyTextFiles = [];
+  let scriptUpdateNeeded = false;
+
+  try {
+    for (let i = 0; i < matchingFiles.length; i++) {
+      const f = matchingFiles[i];
+      showSaveLoadingOverlay(
+        `Membaca Logbook Drive (${i + 1}/${matchingFiles.length})...`,
+        `Mengambil & mengekstrak "${f.fileName || f.name}"...`
+      );
+
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        mode: 'cors',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'getFileContent', fileId: f.id })
+      });
+      const res = await resp.json();
+
+      if (!res || !res.success || !res.base64) {
+        scriptUpdateNeeded = true;
+        break;
+      }
+
+      const dataUrl = `data:${res.mimeType || 'application/pdf'};base64,${res.base64}`;
+      const buf = dataUrlToArrayBuffer(dataUrl);
+      if (buf) {
+        const text = await extractTextFromArrayBuffer(buf, f.fileName || f.name);
+        if (text) {
+          extracted.push({
+            fileId: f.id,
+            fileName: f.fileName || f.name,
+            date: extractDateFromStorageFile(f),
+            text
+          });
+        } else {
+          emptyTextFiles.push(f.fileName || f.name);
+        }
+      }
+    }
+
+    if (scriptUpdateNeeded) {
+      showSummaryDriveNotice(`
+        <span><strong>Skrip Google Apps Script perlu diperbarui 1 kali</strong> agar website bisa membaca isi file PDF/Word langsung dari Google Drive. Sebagai alternatif cepat sekarang, Anda juga bisa drag &amp; drop file PDF/Word dari laptop ke kotak sebelah kanan.</span>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="openScriptModal()">Buka Panduan Skrip</button>
+      `);
+      showToast('⚠️ Skrip Drive perlu update ACTION getFileContent (lihat panduan) atau gunakan Upload File Lokal.');
+    } else {
+      summaryDriveSourceTexts = extracted;
+      updateSummarySourceCounts();
+      rebuildCombinedRawActivities();
+      if (emptyTextFiles.length > 0 && extracted.length === 0) {
+        showSummaryDriveNotice(`
+          <span><strong>${emptyTextFiles.length} berkas PDF di Drive</strong> berbentuk gambar/scan tanpa teks yang bisa disalin. Gunakan file <strong>Word (.docx)</strong>, sumber <strong>Arsip Web Harian</strong>, atau tempel catatan di kolom teks.</span>
+        `);
+        showToast('⚠️ Berkas PDF Drive tidak memuat teks (gambar/scan). Gunakan .docx atau Arsip Web.');
+      } else if (emptyTextFiles.length > 0) {
+        showSummaryDriveNotice(`
+          <span>${extracted.length} berkas berhasil dibaca, sedangkan ${emptyTextFiles.length} file PDF lainnya berupa gambar tanpa teks (dilewati).</span>
+        `);
+        showToast(`✅ ${extracted.length} berkas terbaca (${emptyTextFiles.length} PDF gambar dilewati).`);
+      } else {
+        showToast(`✅ Berhasil membaca ${extracted.length} berkas logbook dari Google Drive!`);
+      }
+    }
+  } catch (err) {
+    console.warn('fetchDriveFilesForSummary error:', err);
+    showSummaryDriveNotice(`
+      <span>Tidak dapat membaca langsung file dari Drive (${escapeHtml(err.message || 'koneksi terkendala')}). Silakan perbarui skrip GAS atau drag &amp; drop PDF/Word dari laptop Anda.</span>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="openScriptModal()">Panduan Skrip</button>
+    `);
+  } finally {
+    hideSaveLoadingOverlay();
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+}
+
+function initSummaryLocalDropzone() {
+  const zone = document.getElementById('summary-local-dropzone');
+  if (!zone || zone.dataset.bound === '1') return;
+  zone.dataset.bound = '1';
+
+  ['dragenter', 'dragover'].forEach(evtName => {
+    zone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zone.classList.add('dragover');
+    });
+  });
+
+  ['dragleave', 'drop'].forEach(evtName => {
+    zone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zone.classList.remove('dragover');
+    });
+  });
+
+  zone.addEventListener('drop', (e) => {
+    const files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
+    if (files.length > 0) {
+      processSummaryLocalFiles(files);
+    }
+  });
+}
+
+function triggerSummaryLocalFilePicker() {
+  const input = document.getElementById('summary-local-file-input');
+  if (input) input.click();
+}
+
+function handleSummaryLocalFileSelect(event) {
+  const files = event?.target?.files ? Array.from(event.target.files) : [];
+  if (event && event.target) event.target.value = '';
+  if (files.length > 0) {
+    processSummaryLocalFiles(files);
+  }
+}
+
+async function processSummaryLocalFiles(fileList) {
+  const validFiles = Array.from(fileList).filter(f => /\.(pdf|docx|txt)$/i.test(f.name || ''));
+  if (validFiles.length === 0) {
+    showToast('⚠️ Pilih file berformat PDF, Word (.docx), atau TXT.');
+    return;
+  }
+
+  let successCount = 0;
+  const emptyFiles = [];
+  try {
+    for (let i = 0; i < validFiles.length; i++) {
+      const f = validFiles[i];
+      showSaveLoadingOverlay(`Membaca File Lokal (${i + 1}/${validFiles.length})...`, `Mengekstrak teks "${f.name}"...`);
+      const buf = await f.arrayBuffer();
+      const text = await extractTextFromArrayBuffer(buf, f.name);
+      if (text) {
+        const existingIdx = summaryLocalSourceTexts.findIndex(x => x.fileName === f.name);
+        const item = { fileName: f.name, date: extractDateFromStorageFile({ fileName: f.name }), text };
+        if (existingIdx >= 0) summaryLocalSourceTexts[existingIdx] = item;
+        else summaryLocalSourceTexts.push(item);
+        successCount++;
+      } else {
+        emptyFiles.push(f.name);
+      }
+    }
+    updateSummarySourceCounts();
+    rebuildCombinedRawActivities();
+    if (successCount > 0 && emptyFiles.length === 0) {
+      showToast(`✅ ${successCount} file lokal berhasil diekstrak ke daftar aktivitas!`);
+    } else if (successCount > 0 && emptyFiles.length > 0) {
+      showToast(`✅ ${successCount} file terbaca, ${emptyFiles.length} PDF gambar tanpa teks dilewati.`);
+    } else {
+      showToast('⚠️ File PDF tidak memiliki lapisan teks (gambar/scan). Gunakan file Word (.docx) atau tempel catatan.');
+    }
+  } catch (err) {
+    console.error('processSummaryLocalFiles error:', err);
+    showToast('❌ Gagal membaca file: ' + err.message);
+  } finally {
+    hideSaveLoadingOverlay();
+  }
+}
+
+function clearSummaryRawActivities() {
+  summaryDriveSourceTexts = [];
+  summaryLocalSourceTexts = [];
+  const rawEl = document.getElementById('summary-raw-activities');
+  if (rawEl) rawEl.value = '';
+  updateSummarySourceCounts();
+  showToast('Daftar sumber aktivitas dibersihkan.');
+}
+
+async function collectMonthlyActivitiesFromAllSources() {
+  populateSummaryFolderOptions();
+  updateSummarySourceCounts();
+  const driveFiles = getSummaryFilesInPeriod();
+  if (driveFiles.length > 0 && document.getElementById('summary-folder-select')?.value) {
+    await fetchDriveFilesForSummary();
+  } else {
+    loadWebArchiveIntoSummary(true);
+  }
+}
+
+function normalizeSummaryBullets(text, bulletChar = '-') {
+  if (!text) return '';
+  return String(text)
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l.length > 0)
+    .map(l => {
+      const cleaned = l.replace(/^[-*•\u2022]\s*/, '').replace(/^\d+[.)]\s*/, '').trim();
+      return cleaned ? `${bulletChar} ${cleaned}` : '';
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+function parseMonthlySummaryLines(text) {
+  if (!text) return [];
+  return String(text)
+    .split('\n')
+    .map(l => l.trim().replace(/^[-*•\u2022]\s*/, '').trim())
+    .filter(Boolean);
+}
+
+function applyBulletStyleChange() {
+  const bullet = document.getElementById('summary-bullet-style')?.value || '-';
+  const mainEl = document.getElementById('summary-main-items');
+  const collabEl = document.getElementById('summary-collab-items');
+  if (mainEl && mainEl.value.trim()) mainEl.value = normalizeSummaryBullets(mainEl.value, bullet);
+  if (collabEl && collabEl.value.trim()) collabEl.value = normalizeSummaryBullets(collabEl.value, bullet);
+  renderMonthlySummaryPreview();
+  saveSummaryDraftState();
+}
+
+function generateFallbackMonthlySummary(rawText, roleName, bulletChar) {
+  const lines = String(rawText || '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith('[Drive ') && !l.startsWith('[Logbook Web ') && !l.startsWith('[File Lokal'));
+
+  const mainItems = [];
+  const collabItems = [];
+  const collabKeywords = /lintas bidang|kolaborasi|tim lain|tim pustakawan|tim kamus|publikasi|siniar|podcast|video|dokumentasi|kunjungan|lomba|desain grafis/i;
+
+  lines.forEach(line => {
+    const clean = line.replace(/^[-*•\u2022]\s*/, '').trim();
+    if (clean.length < 8) return;
+    if (collabKeywords.test(clean)) {
+      if (!collabItems.includes(clean)) collabItems.push(clean);
+    } else {
+      if (!mainItems.includes(clean)) mainItems.push(clean);
+    }
+  });
+
+  return {
+    mainText: mainItems.slice(0, 12).map(i => `${bulletChar} ${i}`).join('\n'),
+    collabText: collabItems.slice(0, 10).map(i => `${bulletChar} ${i}`).join('\n')
+  };
+}
+
+function parseAiMonthlySummaryResponse(aiText, roleName, bulletChar) {
+  const clean = String(aiText || '').replace(/\*\*(.*?)\*\*/g, '$1').trim();
+  const lines = clean.split('\n');
+  let mode = 'main';
+  const mainLines = [];
+  const collabLines = [];
+  const roleLower = (roleName || '').toLowerCase();
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const low = trimmed.toLowerCase().replace(/:$/, '').trim();
+
+    if (low === 'kolaborasi lintas bidang' || low.startsWith('kolaborasi lintas')) {
+      mode = 'collab';
+      continue;
+    }
+    if (low === roleLower || low === 'pekerjaan utama' || low === 'bidang utama') {
+      mode = 'main';
+      continue;
+    }
+    if (/^[-*•\u2022]\s+/.test(trimmed) || /^\d+[.)]\s+/.test(trimmed)) {
+      const item = trimmed.replace(/^[-*•\u2022]\s*/, '').replace(/^\d+[.)]\s*/, '').trim();
+      if (!item) continue;
+      if (mode === 'collab') collabLines.push(`${bulletChar} ${item}`);
+      else mainLines.push(`${bulletChar} ${item}`);
+    } else if (mainLines.length > 0 || collabLines.length > 0) {
+      if (mode === 'collab') collabLines.push(`${bulletChar} ${trimmed}`);
+      else mainLines.push(`${bulletChar} ${trimmed}`);
+    }
+  }
+
+  return {
+    mainText: mainLines.join('\n'),
+    collabText: collabLines.join('\n')
+  };
+}
+
+async function generateMonthlySummaryAI() {
+  const rawText = (document.getElementById('summary-raw-activities')?.value || '').trim();
+  if (!rawText) {
+    showToast('⚠️ Daftar aktivitas harian masih kosong. Muat dari Drive/Arsip Web, drop file PDF/Word, atau tempel catatan terlebih dahulu.');
+    document.getElementById('summary-raw-activities')?.focus();
+    return;
+  }
+
+  const nama = (document.getElementById('summary-nama')?.value || '').trim() || 'Peserta Magang';
+  const roleName = (document.getElementById('summary-role')?.value || '').trim() || (document.getElementById('unit')?.value || '').trim() || 'Bidang Utama';
+  const bullet = document.getElementById('summary-bullet-style')?.value || '-';
+  const { startStr, endStr } = getSummaryPeriodDates();
+
+  const btnTop = document.getElementById('btn-generate-summary-top');
+  const btnMain = document.getElementById('btn-generate-summary-main');
+  [btnTop, btnMain].forEach(b => { if (b) b.disabled = true; });
+  showSaveLoadingOverlay('Menyusun Summary Pekerjaan Bulanan...', `AI sedang mengelompokkan aktivitas periode ${formatTanggalIndo(startStr)} – ${formatTanggalIndo(endStr)}...`);
+
+  const truncatedInput = rawText.length > 26000 ? rawText.slice(0, 26000) : rawText;
+
+  const prompt = `Anda adalah asisten penyusun laporan ringkasan pekerjaan bulanan (Summary Pekerjaan 1 Bulan) untuk peserta magang di Balai Bahasa Provinsi Jawa Timur.
+
+Identitas Peserta:
+- Nama: ${nama}
+- Peran / Bidang Utama: ${roleName}
+- Periode Laporan: ${formatTanggalIndo(startStr)} s.d. ${formatTanggalIndo(endStr)}
+
+Data Logbook / Aktivitas Harian Terkumpul:
+${truncatedInput}
+
+Tugas Anda:
+Rangkum dan gabungkan seluruh aktivitas harian di atas menjadi poin-poin pekerjaan bulanan yang ringkas, padat, konkret, dan profesional (gabungkan pekerjaan sejenis yang berulang lintas hari menjadi satu poin bermakna, sertakan angka/jumlah/nama kabupaten/nama acara bila tertera di data).
+
+Format Output WAJIB persis mengikuti struktur berikut (JANGAN pakai markdown tebal **tebal**, gunakan simbol '${bullet}' untuk setiap poin):
+
+${roleName}
+${bullet} [Poin pekerjaan utama sesuai peran ${roleName}]
+${bullet} [Poin pekerjaan utama lainnya atau progres saat ini]
+
+Kolaborasi Lintas Bidang
+${bullet} [Poin bantuan ke tim/bidang lain, misal membantu tim pustakawan, tim kamus, publikasi/video/siniar, atau kepanitiaan acara lintas tim]
+
+Aturan Penting:
+1. Pisahkan tepat ke dalam 2 bagian tersebut: judul "${roleName}" dan judul "Kolaborasi Lintas Bidang".
+2. Jika tidak ada aktivitas lintas bidang sama sekali di data, tulis "- Tidak ada aktivitas kolaborasi lintas bidang pada periode ini." atau hanya bagian utama jika relevan.
+3. JANGAN menulis ulang tanggal per hari, JANGAN menulis pengantar/penutup seperti "Berikut ringkasannya:". Langsung mulai dari baris "${roleName}".
+4. Gunakan Bahasa Indonesia formal yang natural dan rapi sesuai contoh laporan kedinasan.`;
+
+  try {
+    const aiText = await callGeminiAPI(prompt, {
+      temperature: 0.35,
+      maxOutputTokens: 2500
+    });
+
+    let parsed;
+    if (aiText) {
+      parsed = parseAiMonthlySummaryResponse(aiText, roleName, bullet);
+    }
+    if (!parsed || (!parsed.mainText && !parsed.collabText)) {
+      parsed = generateFallbackMonthlySummary(rawText, roleName, bullet);
+      showToast('✓ Summary disusun menggunakan pengelompokan lokal (mode fallback).');
+    } else {
+      showToast('✅ Summary pekerjaan bulanan berhasil dibuat oleh AI!');
+    }
+
+    const mainEl = document.getElementById('summary-main-items');
+    const collabEl = document.getElementById('summary-collab-items');
+    if (mainEl) mainEl.value = parsed.mainText;
+    if (collabEl) collabEl.value = parsed.collabText;
+
+    renderMonthlySummaryPreview();
+    saveSummaryDraftState();
+  } catch (err) {
+    console.warn('generateMonthlySummaryAI fallback:', err);
+    const fb = generateFallbackMonthlySummary(rawText, roleName, bullet);
+    const mainEl = document.getElementById('summary-main-items');
+    const collabEl = document.getElementById('summary-collab-items');
+    if (mainEl) mainEl.value = fb.mainText;
+    if (collabEl) collabEl.value = fb.collabText;
+    renderMonthlySummaryPreview();
+    saveSummaryDraftState();
+    showToast('✓ Summary bulanan disusun dari data aktivitas lokal.');
+  } finally {
+    hideSaveLoadingOverlay();
+    [btnTop, btnMain].forEach(b => { if (b) b.disabled = false; });
+  }
+}
+
+function getMonthlySummaryDocData() {
+  const { startStr, endStr } = getSummaryPeriodDates();
+  const nama = (document.getElementById('summary-nama')?.value || '').trim() || (document.getElementById('nama')?.value || '').trim() || 'Peserta Magang';
+  const role = (document.getElementById('summary-role')?.value || '').trim() || 'Bidang Utama';
+  const unit = (document.getElementById('unit')?.value || '').trim() || role;
+  const mentor = (document.getElementById('mentor')?.value || '').trim() || '-';
+  const bullet = document.getElementById('summary-bullet-style')?.value || '-';
+  const mainRaw = (document.getElementById('summary-main-items')?.value || '').trim();
+  const collabRaw = (document.getElementById('summary-collab-items')?.value || '').trim();
+
+  return {
+    nama,
+    role,
+    unit,
+    mentor,
+    bullet,
+    startStr,
+    endStr,
+    tanggal: endStr || getTodayDateString(),
+    periodLabel: `${formatTanggalIndo(startStr)} s.d. ${formatTanggalIndo(endStr)}`,
+    mainItems: parseMonthlySummaryLines(mainRaw),
+    collabItems: parseMonthlySummaryLines(collabRaw),
+    sigPeserta: sigData.peserta,
+    sigMentor: sigData.mentor
+  };
+}
+
+function renderMonthlySummaryPreview() {
+  const data = getMonthlySummaryDocData();
+  const headingEcho = document.getElementById('summary-main-heading-echo');
+  if (headingEcho) headingEcho.textContent = data.role;
+
+  const previewEl = document.getElementById('summary-preview-doc');
+  if (!previewEl) return;
+
+  const bulletSymbol = escapeHtml(data.bullet);
+  const renderListHtml = (items, emptyMsg) => {
+    if (!items || items.length === 0) {
+      return `<p style="font-size:11.5px; color:#64748b; font-style:italic; margin:4px 0;">${escapeHtml(emptyMsg)}</p>`;
+    }
+    return `<ul class="doc-summary-list">${items.map(item => `<li><span class="doc-summary-bullet">${bulletSymbol}</span><span>${escapeHtml(item)}</span></li>`).join('')}</ul>`;
+  };
+
+  previewEl.innerHTML = `
+    ${renderOfficialKopHTML()}
+
+    <div class="doc-title-bar">
+      <div class="doc-main-title">RINGKASAN PEKERJAAN BULANAN PESERTA MAGANG</div>
+      <div class="doc-sub-title">Program MagangHub Kemendikdasmen RI</div>
+    </div>
+
+    <div class="doc-body-inner">
+      <table class="doc-table-info">
+        <tr>
+          <td>Nama Peserta Magang</td>
+          <td>:</td>
+          <td><strong>${escapeHtml(data.nama)}</strong></td>
+        </tr>
+        <tr>
+          <td>Peran / Bidang Utama</td>
+          <td>:</td>
+          <td><strong>${escapeHtml(data.role)}</strong></td>
+        </tr>
+        <tr>
+          <td>Unit Kerja / Divisi</td>
+          <td>:</td>
+          <td>${escapeHtml(data.unit)}</td>
+        </tr>
+        <tr>
+          <td>Periode Laporan</td>
+          <td>:</td>
+          <td><strong>${escapeHtml(data.periodLabel)}</strong></td>
+        </tr>
+        <tr>
+          <td>Nama Mentor</td>
+          <td>:</td>
+          <td>${escapeHtml(data.mentor)}</td>
+        </tr>
+      </table>
+
+      <div class="doc-summary-section">
+        <div class="doc-summary-heading">${escapeHtml(data.role)}</div>
+        ${renderListHtml(data.mainItems, 'Belum ada poin pekerjaan utama. Klik "Buat Summary AI" atau ketik pada editor.')}
+      </div>
+
+      <div class="doc-summary-section">
+        <div class="doc-summary-heading">Kolaborasi Lintas Bidang</div>
+        ${renderListHtml(data.collabItems, 'Belum ada poin kolaborasi lintas bidang.')}
+      </div>
+
+      ${renderOfficialSignFooterHTML(data)}
+    </div>
+  `;
+
+  saveSummaryDraftState();
+}
+
+function buildMonthlySummaryPlainText() {
+  const data = getMonthlySummaryDocData();
+  const sections = [];
+
+  if (data.mainItems.length > 0) {
+    sections.push(`${data.role}\n${data.mainItems.map(i => `${data.bullet} ${i}`).join('\n')}`);
+  }
+  if (data.collabItems.length > 0) {
+    sections.push(`Kolaborasi Lintas Bidang\n${data.collabItems.map(i => `${data.bullet} ${i}`).join('\n')}`);
+  }
+  return sections.join('\n');
+}
+
+function copyMonthlySummaryText() {
+  const text = buildMonthlySummaryPlainText();
+  if (!text.trim()) {
+    showToast('⚠️ Hasil summary masih kosong.');
+    return;
+  }
+  navigator.clipboard.writeText(text).then(() => {
+    showToast('✓ Teks Summary Bulanan berhasil disalin ke clipboard!');
+  }).catch(() => {
+    copyToClipboardFallback(text);
+    showToast('✓ Teks Summary Bulanan berhasil disalin!');
+  });
+}
+
+async function exportMonthlySummaryPDF() {
+  const data = getMonthlySummaryDocData();
+  if (data.mainItems.length === 0 && data.collabItems.length === 0) {
+    showToast('⚠️ Buat atau isi Summary Bulanan terlebih dahulu sebelum export PDF.');
+    return;
+  }
+
+  const btn = document.getElementById('btn-summary-pdf');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Membuat PDF...';
+  }
+
+  let exportHost = null;
+  try {
+    renderMonthlySummaryPreview();
+    const docEl = document.getElementById('summary-preview-doc');
+    if (!docEl) throw new Error('Elemen pratinjau summary tidak ditemukan.');
+
+    // Render ulang di wrapper offscreen 794px agar lebar PDF A4 selalu penuh meski layar sempit / grid 2 kolom
+    exportHost = document.createElement('div');
+    exportHost.style.position = 'fixed';
+    exportHost.style.top = '0';
+    exportHost.style.left = '0';
+    exportHost.style.width = '794px';
+    exportHost.style.background = '#ffffff';
+    exportHost.style.zIndex = '9999';
+    exportHost.style.pointerEvents = 'none';
+
+    const clonedDoc = docEl.cloneNode(true);
+    clonedDoc.style.width = '794px';
+    clonedDoc.style.maxWidth = '794px';
+    clonedDoc.style.margin = '0';
+    exportHost.appendChild(clonedDoc);
+    document.body.appendChild(exportHost);
+
+    const cleanNama = data.nama.replace(/[^a-zA-Z0-9]/g, '_');
+    const fileName = `Summary_Bulanan_${cleanNama}_${data.startStr}_sd_${data.endStr}.pdf`;
+    const { blob } = await renderHtmlElementToPDFBlob(exportHost, clonedDoc, fileName);
+    const ok = await downloadBlob(blob, fileName, 'application/pdf');
+    if (ok !== false) {
+      showToast('✓ PDF Summary Bulanan berhasil diunduh: ' + fileName);
+    }
+  } catch (err) {
+    console.error('Export Monthly Summary PDF error:', err);
+    showToast('❌ Gagal export PDF: ' + err.message);
+  } finally {
+    if (exportHost && exportHost.parentNode) {
+      exportHost.parentNode.removeChild(exportHost);
+    }
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+}
+
+async function exportMonthlySummaryWord() {
+  const data = getMonthlySummaryDocData();
+  if (data.mainItems.length === 0 && data.collabItems.length === 0) {
+    showToast('⚠️ Buat atau isi Summary Bulanan terlebih dahulu sebelum export Word.');
+    return;
+  }
+
+  const docxLib = window.docx;
+  if (!docxLib) {
+    showToast('⚠️ Library Word (.docx) belum siap. Pastikan koneksi internet aktif.');
+    return;
+  }
+
+  const btn = document.getElementById('btn-summary-word');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Membuat Word...';
+  }
+
+  try {
+    const { Document, Paragraph, Table, TextRun, AlignmentType, ShadingType, Packer } = docxLib;
+
+    const kopParagraphs = buildWordKopParagraphs(docxLib);
+    const infoRows = buildWordInfoRows(docxLib, [
+      ['Nama Peserta Magang', data.nama],
+      ['Peran / Bidang Utama', data.role],
+      ['Unit Kerja / Divisi', data.unit],
+      ['Periode Laporan', data.periodLabel],
+      ['Nama Mentor', data.mentor]
+    ]);
+    const signTable = buildWordSignTable(docxLib, data);
+
+    const buildSectionParagraphs = (heading, items) => {
+      const list = [];
+      list.push(
+        new Paragraph({
+          children: [new TextRun({ text: heading, bold: true, size: 22, color: '0D47A1' })],
+          spacing: { before: 220, after: 100 }
+        })
+      );
+      if (!items || items.length === 0) {
+        list.push(new Paragraph({ children: [new TextRun({ text: '-', size: 20, color: '666666' })], spacing: { after: 80 } }));
+      } else {
+        items.forEach(item => {
+          list.push(
+            new Paragraph({
+              children: [new TextRun({ text: `${data.bullet} ${item}`, size: 20 })],
+              alignment: AlignmentType.JUSTIFIED,
+              spacing: { after: 80 },
+              indent: { left: 260, hanging: 160 }
+            })
+          );
+        });
+      }
+      return list;
+    };
+
+    const doc = new Document({
+      creator: 'MagangHub Kemendikdasmen',
+      title: `Summary Pekerjaan Bulanan - ${data.nama}`,
+      sections: [{
+        properties: {
+          page: {
+            margin: { top: 1000, bottom: 1000, left: 1000, right: 1000 }
+          }
+        },
+        children: [
+          ...kopParagraphs,
+          new Paragraph({
+            children: [new TextRun({ text: 'RINGKASAN PEKERJAAN BULANAN PESERTA MAGANG', bold: true, size: 26, color: 'FFFFFF' })],
+            alignment: AlignmentType.CENTER,
+            shading: { type: ShadingType.CLEAR, fill: '0D47A1' },
+            spacing: { before: 120, after: 220 }
+          }),
+          new Table({ rows: infoRows, width: { size: 100, type: docxLib.WidthType.PERCENTAGE } }),
+          ...buildSectionParagraphs(data.role, data.mainItems),
+          ...buildSectionParagraphs('Kolaborasi Lintas Bidang', data.collabItems),
+          new Paragraph({ spacing: { before: 300 } }),
+          signTable
+        ]
+      }]
+    });
+
+    const blob = await Packer.toBlob(doc);
+    const cleanNama = data.nama.replace(/[^a-zA-Z0-9]/g, '_');
+    const fileName = `Summary_Bulanan_${cleanNama}_${data.startStr}_sd_${data.endStr}.docx`;
+    const ok = await downloadBlob(blob, fileName, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    if (ok !== false) {
+      showToast('✓ Dokumen Word Summary Bulanan berhasil diunduh: ' + fileName);
+    }
+  } catch (err) {
+    console.error('Export Monthly Summary Word error:', err);
+    showToast('❌ Gagal export Word: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+}
+
+function saveSummaryDraftState() {
+  try {
+    const payload = {
+      nama: document.getElementById('summary-nama')?.value || '',
+      role: document.getElementById('summary-role')?.value || '',
+      bullet: document.getElementById('summary-bullet-style')?.value || '-',
+      mainText: document.getElementById('summary-main-items')?.value || '',
+      collabText: document.getElementById('summary-collab-items')?.value || ''
+    };
+    localStorage.setItem(SUMMARY_STATE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {}
+}
+
+function loadSummaryDraftState() {
+  try {
+    const raw = localStorage.getItem(SUMMARY_STATE_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    const namaEl = document.getElementById('summary-nama');
+    const roleEl = document.getElementById('summary-role');
+    const bulletEl = document.getElementById('summary-bullet-style');
+    const mainEl = document.getElementById('summary-main-items');
+    const collabEl = document.getElementById('summary-collab-items');
+
+    if (namaEl && saved.nama) namaEl.value = saved.nama;
+    if (roleEl && saved.role) roleEl.value = saved.role;
+    if (bulletEl && saved.bullet) bulletEl.value = saved.bullet;
+    if (mainEl && saved.mainText) mainEl.value = saved.mainText;
+    if (collabEl && saved.collabText) collabEl.value = saved.collabText;
+  } catch {}
+}
+
+function initMonthlySummary() {
+  initSummaryLocalDropzone();
+  loadSummaryDraftState();
+
+  const namaEl = document.getElementById('summary-nama');
+  const roleEl = document.getElementById('summary-role');
+  const formNama = (document.getElementById('nama')?.value || '').trim();
+  const formUnit = (document.getElementById('unit')?.value || '').trim();
+  if (namaEl && !namaEl.value.trim() && formNama) namaEl.value = formNama;
+  if (roleEl && !roleEl.value.trim() && formUnit) roleEl.value = formUnit;
+
+  populateSummaryFolderOptions();
+  updateSummaryPeriodUI();
+  loadWebArchiveIntoSummary(false);
+  renderMonthlySummaryPreview();
+}
+
+function refreshMonthlySummaryTab() {
+  populateSummaryFolderOptions();
+  const namaEl = document.getElementById('summary-nama');
+  const roleEl = document.getElementById('summary-role');
+  const formNama = (document.getElementById('nama')?.value || '').trim();
+  const formUnit = (document.getElementById('unit')?.value || '').trim();
+  if (namaEl && !namaEl.value.trim() && formNama) namaEl.value = formNama;
+  if (roleEl && !roleEl.value.trim() && formUnit) roleEl.value = formUnit;
+
+  updateSummarySourceCounts();
+  if (!(document.getElementById('summary-raw-activities')?.value || '').trim()) {
+    loadWebArchiveIntoSummary(false);
+  }
+  renderMonthlySummaryPreview();
 }
