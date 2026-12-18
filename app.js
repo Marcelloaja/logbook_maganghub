@@ -2717,8 +2717,8 @@ let storageFiles = [];
 let currentActiveFolderId = null;
 
 // Official Default Google Apps Script URL for all 33 interns
-const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwMT2QIQ7--p5_QAzIoiy7utHSnph0zXDouHV22ua_WfEy443eqJaHPCXpwkrz_PctV/exec';
-const GAS_WEBHOOK_VERSION = 'v2_drivelinks_shared';
+const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbyl_XUy6N3n62TDwkOEa016KVmYPOt_BCFtiK9WypRO1-DfIWogKd8evRaum_2VVpubwg/exec';
+const GAS_WEBHOOK_VERSION = 'v3_summary_getfilecontent';
 
 // Real default folder for Marcello (no more dummy folders)
 const DEFAULT_FOLDERS = [
@@ -2733,6 +2733,7 @@ function getGasWebhookUrl() {
 
   // Migrasi otomatis seluruh laptop peserta/teman ke deployment URL terbaru koordinator:
   if (storedVersion !== GAS_WEBHOOK_VERSION || !fromStorage ||
+      fromStorage.includes('AKfycbwMT2QIQ7--p5_QAzIoiy7utHSnph0zXDouHV22ua_WfEy443eqJaHPCXpwkrz_PctV') ||
       fromStorage.includes('AKfycbx305dI0GvWD682LGaj39_f0vd0rRHZXLL_4rDexzz0NeqHkqPGEO7VOvddkGvkPvei') ||
       fromStorage.includes('AKfycbw3lngPgPRjMGFCTQCaNcMxRKXp4iBEsnXBMVslLQmCH7aZhzOUG-1AcI5BGaElZPVl')) {
     localStorage.setItem('gas_webhook_version', GAS_WEBHOOK_VERSION);
@@ -6845,7 +6846,7 @@ async function importDriveLinksFromInput() {
 // ============================================================
 // LIVE APP VERSION WATCHER (AUTO-RELOAD ON NEW CODE DEPLOY)
 // ============================================================
-const CURRENT_APP_BUILD = 1797561000000;
+const CURRENT_APP_BUILD = 1797562500000;
 const VERSION_CHECK_INTERVAL_MS = 120000; // Cek pembaruan setiap 2 menit saat tab aktif
 let lastVersionCheckTime = 0;
 let lastVisibilitySyncTime = 0;
