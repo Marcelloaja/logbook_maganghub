@@ -4297,24 +4297,26 @@ function getGeminiApiKey() {
  * Call Gemini AI via Vercel serverless proxy (/api/gemini) when hosted online,
  * falling back to a locally saved key in localStorage if available.
  */
-async function callGeminiAPI(prompt, generationConfig = { temperature: 0.6, maxOutputTokens: 600 }) {
+async function callGeminiAPI(promptOrParts, generationConfig = { temperature: 0.6, maxOutputTokens: 600 }) {
+  const isPartsArray = Array.isArray(promptOrParts);
+  const proxyPayload = isPartsArray
+    ? { parts: promptOrParts, models: GEMINI_MODELS_TO_TRY, generationConfig }
+    : { prompt: promptOrParts, models: GEMINI_MODELS_TO_TRY, generationConfig };
+  const directParts = isPartsArray ? promptOrParts : [{ text: promptOrParts }];
+
   if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
     try {
       const proxyResp = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt,
-          models: GEMINI_MODELS_TO_TRY,
-          generationConfig
-        })
+        body: JSON.stringify(proxyPayload)
       });
       if (proxyResp.ok) {
         const data = await proxyResp.json();
         if (data && data.text) return data.text.trim();
       }
     } catch (proxyErr) {
-      console.warn('Vercel Gemini proxy skip, checking local key fallback:', proxyErr);
+      console.warn('Gemini proxy skip, checking local key fallback:', proxyErr);
     }
   }
 
@@ -4328,7 +4330,7 @@ async function callGeminiAPI(prompt, generationConfig = { temperature: 0.6, maxO
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
+          contents: [{ parts: directParts }],
           generationConfig
         })
       });
@@ -6843,7 +6845,7 @@ async function importDriveLinksFromInput() {
 // ============================================================
 // LIVE APP VERSION WATCHER (AUTO-RELOAD ON NEW CODE DEPLOY)
 // ============================================================
-const CURRENT_APP_BUILD = 1797559500000;
+const CURRENT_APP_BUILD = 1797561000000;
 const VERSION_CHECK_INTERVAL_MS = 120000; // Cek pembaruan setiap 2 menit saat tab aktif
 let lastVersionCheckTime = 0;
 let lastVisibilitySyncTime = 0;
@@ -7263,7 +7265,56 @@ function cleanExtractedLogbookText(rawText) {
   return lines.join('\n').trim();
 }
 
-async function extractTextFromArrayBuffer(buffer, fileName) {
+const summaryFileTextCache = new Map();
+
+async function extractPdfImagesTextWithAI(pdf, fileName, onProgress) {
+  const maxPages = Math.min(pdf.numPages || 1, 2);
+  const imageParts = [];
+  const canvas = document.createElement('canvas');
+
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+
+    for (let p = 1; p <= maxPages; p++) {
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 1.3 });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+      const base64 = dataUrl.split(',')[1];
+      if (base64) {
+        imageParts.push({ inlineData: { mimeType: 'image/jpeg', data: base64 } });
+      }
+    }
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+
+  if (imageParts.length === 0) return '';
+  if (typeof onProgress === 'function') {
+    onProgress(`Membaca isi gambar PDF (AI OCR) "${fileName}"...`);
+  }
+
+  const ocrPrompt = `Ini adalah halaman Logbook Harian Peserta Magang.
+Ekstrak HANYA daftar kegiatan dari tabel "Rincian Kegiatan Harian" dan "Catatan / Evaluasi" jika berisi aktivitas/kendala penting.
+Abaikan kop surat instansi, foto dokumentasi, dan blok tanda tangan.
+Tuliskan ringkas tiap kegiatan per baris dengan format:
+- [Nama Kegiatan]: [Deskripsi Rinci Pekerjaan]`;
+
+  const aiResult = await callGeminiAPI(
+    [{ text: ocrPrompt }, ...imageParts],
+    { temperature: 0.1, maxOutputTokens: 1400 }
+  );
+  return cleanExtractedLogbookText(aiResult || '');
+}
+
+async function extractTextFromArrayBuffer(buffer, fileName, options = {}) {
   const lower = (fileName || '').toLowerCase();
 
   if (lower.endsWith('.txt')) {
@@ -7291,7 +7342,11 @@ async function extractTextFromArrayBuffer(buffer, fileName) {
       const strings = (content.items || []).map(item => item.str || '');
       pageTexts.push(strings.join(' '));
     }
-    return cleanExtractedLogbookText(pageTexts.join('\n'));
+    const directText = cleanExtractedLogbookText(pageTexts.join('\n'));
+    if (directText) return directText;
+
+    // Fallback otomatis: PDF hasil exportPDF/html2pdf berbentuk gambar -> baca memakai AI Vision OCR
+    return await extractPdfImagesTextWithAI(pdf, fileName, options.onOcrProgress);
   }
 
   throw new Error('Format file tidak didukung untuk ekstraksi teks: ' + fileName);
@@ -7399,9 +7454,26 @@ async function fetchDriveFilesForSummary() {
   try {
     for (let i = 0; i < matchingFiles.length; i++) {
       const f = matchingFiles[i];
+      const fName = f.fileName || f.name;
+
+      if (summaryFileTextCache.has(f.id)) {
+        const cachedText = summaryFileTextCache.get(f.id);
+        if (cachedText) {
+          extracted.push({
+            fileId: f.id,
+            fileName: fName,
+            date: extractDateFromStorageFile(f),
+            text: cachedText
+          });
+        } else {
+          emptyTextFiles.push(fName);
+        }
+        continue;
+      }
+
       showSaveLoadingOverlay(
         `Membaca Logbook Drive (${i + 1}/${matchingFiles.length})...`,
-        `Mengambil & mengekstrak "${f.fileName || f.name}"...`
+        `Mengambil & mengekstrak "${fName}"...`
       );
 
       const resp = await fetch(webhookUrl, {
@@ -7421,16 +7493,19 @@ async function fetchDriveFilesForSummary() {
       const dataUrl = `data:${res.mimeType || 'application/pdf'};base64,${res.base64}`;
       const buf = dataUrlToArrayBuffer(dataUrl);
       if (buf) {
-        const text = await extractTextFromArrayBuffer(buf, f.fileName || f.name);
+        const text = await extractTextFromArrayBuffer(buf, fName, {
+          onOcrProgress: (msg) => showSaveLoadingOverlay(`Membaca Logbook Drive (${i + 1}/${matchingFiles.length})...`, msg)
+        });
         if (text) {
+          summaryFileTextCache.set(f.id, text);
           extracted.push({
             fileId: f.id,
-            fileName: f.fileName || f.name,
+            fileName: fName,
             date: extractDateFromStorageFile(f),
             text
           });
         } else {
-          emptyTextFiles.push(f.fileName || f.name);
+          emptyTextFiles.push(fName);
         }
       }
     }
@@ -7447,14 +7522,14 @@ async function fetchDriveFilesForSummary() {
       rebuildCombinedRawActivities();
       if (emptyTextFiles.length > 0 && extracted.length === 0) {
         showSummaryDriveNotice(`
-          <span><strong>${emptyTextFiles.length} berkas PDF di Drive</strong> berbentuk gambar/scan tanpa teks yang bisa disalin. Gunakan file <strong>Word (.docx)</strong>, sumber <strong>Arsip Web Harian</strong>, atau tempel catatan di kolom teks.</span>
+          <span><strong>${emptyTextFiles.length} berkas PDF di Drive</strong> berbentuk gambar/scan dan AI OCR belum merespons (pastikan Environment Variable <code>GEMINI_API_KEY</code> aktif di hosting, atau gunakan file <strong>Word (.docx)</strong> / sumber <strong>Arsip Web Harian</strong>).</span>
         `);
-        showToast('⚠️ Berkas PDF Drive tidak memuat teks (gambar/scan). Gunakan .docx atau Arsip Web.');
+        showToast('⚠️ PDF gambar di Drive gagal dibaca AI OCR. Cek GEMINI_API_KEY atau gunakan .docx / Arsip Web.');
       } else if (emptyTextFiles.length > 0) {
         showSummaryDriveNotice(`
-          <span>${extracted.length} berkas berhasil dibaca, sedangkan ${emptyTextFiles.length} file PDF lainnya berupa gambar tanpa teks (dilewati).</span>
+          <span>${extracted.length} berkas berhasil dibaca, sedangkan ${emptyTextFiles.length} file PDF gambar lainnya dilewati karena gagal dibaca AI OCR.</span>
         `);
-        showToast(`✅ ${extracted.length} berkas terbaca (${emptyTextFiles.length} PDF gambar dilewati).`);
+        showToast(`✅ ${extracted.length} berkas terbaca (${emptyTextFiles.length} file dilewati).`);
       } else {
         showToast(`✅ Berhasil membaca ${extracted.length} berkas logbook dari Google Drive!`);
       }
@@ -7530,7 +7605,9 @@ async function processSummaryLocalFiles(fileList) {
       const f = validFiles[i];
       showSaveLoadingOverlay(`Membaca File Lokal (${i + 1}/${validFiles.length})...`, `Mengekstrak teks "${f.name}"...`);
       const buf = await f.arrayBuffer();
-      const text = await extractTextFromArrayBuffer(buf, f.name);
+      const text = await extractTextFromArrayBuffer(buf, f.name, {
+        onOcrProgress: (msg) => showSaveLoadingOverlay(`Membaca File Lokal (${i + 1}/${validFiles.length})...`, msg)
+      });
       if (text) {
         const existingIdx = summaryLocalSourceTexts.findIndex(x => x.fileName === f.name);
         const item = { fileName: f.name, date: extractDateFromStorageFile({ fileName: f.name }), text };

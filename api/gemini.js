@@ -39,10 +39,36 @@ module.exports = async function handler(req, res) {
     }
   }
 
+  const sanitizeParts = (arr) => {
+    if (!Array.isArray(arr)) return null;
+    const cleaned = [];
+    for (const part of arr) {
+      if (!part || typeof part !== 'object') continue;
+      if (typeof part.text === 'string' && part.text.trim()) {
+        cleaned.push({ text: part.text });
+      } else if (
+        part.inlineData &&
+        typeof part.inlineData === 'object' &&
+        typeof part.inlineData.data === 'string' &&
+        /^(image\/(jpeg|png|webp)|application\/pdf)$/i.test(part.inlineData.mimeType || '')
+      ) {
+        cleaned.push({
+          inlineData: {
+            mimeType: part.inlineData.mimeType,
+            data: part.inlineData.data
+          }
+        });
+      }
+    }
+    return cleaned.length > 0 ? cleaned : null;
+  };
+
+  const requestParts = sanitizeParts(body && body.parts);
   const prompt = body && typeof body.prompt === 'string' ? body.prompt : '';
-  if (!prompt.trim()) {
+  if (!requestParts && !prompt.trim()) {
     return res.status(400).json({ error: 'Prompt wajib diisi.' });
   }
+  const finalParts = requestParts || [{ text: prompt }];
 
   const requestedModels = Array.isArray(body.models) && body.models.length > 0
     ? body.models.filter(m => typeof m === 'string' && /^[a-z0-9._-]+$/i.test(m))
@@ -63,7 +89,7 @@ module.exports = async function handler(req, res) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
+          contents: [{ parts: finalParts }],
           generationConfig
         })
       });
